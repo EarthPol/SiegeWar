@@ -2,12 +2,15 @@ package com.gmail.goosius.siegewar.playeractions;
 
 import com.gmail.goosius.siegewar.Messaging;
 import com.gmail.goosius.siegewar.SiegeController;
+import com.gmail.goosius.siegewar.SiegeWar;
 import com.gmail.goosius.siegewar.enums.SiegeStatus;
 import com.gmail.goosius.siegewar.enums.SiegeSide;
 import com.gmail.goosius.siegewar.enums.SiegeWarPermissionNodes;
+import com.gmail.goosius.siegewar.events.RemoteSiegeEndRequestEvent;
 import com.gmail.goosius.siegewar.objects.Siege;
 import com.gmail.goosius.siegewar.settings.SiegeWarSettings;
 import com.palmergames.bukkit.towny.TownyUniverse;
+import com.palmergames.bukkit.towny.TownyAPI;
 import com.palmergames.bukkit.towny.confirmations.Confirmation;
 import com.palmergames.bukkit.towny.exceptions.TownyException;
 import com.palmergames.bukkit.towny.object.Translatable;
@@ -28,6 +31,20 @@ public class AbandonAttack {
 	 * @throws TownyException
 	 */
 	public static void processAbandonAttackRequest(Player player, Siege siege) throws TownyException {
+		validateAbandonRequest(player, siege);
+
+		Confirmation
+			.runOnAccept(() -> {
+				if (siege.isRemoteControlled())
+					SiegeWar.getSiegeWar().getScheduler().run(player, () -> confirmRemoteAbandon(player, siege));
+				else
+					abandonAttack(siege);
+			})
+			.runOnCancel(() -> Messaging.sendMsg(player, Translatable.of("msg_abandon_action_cancelled")))
+			.sendTo(player);
+	}
+
+	private static void validateAbandonRequest(Player player, Siege siege) throws TownyException {
 		if (!siege.isSiegeTypeAvailable())
 			throw new TownyException(Translatable.of("msg_err_custom_siege_type_unavailable", siege.getSiegeTypeId()));
 
@@ -36,15 +53,22 @@ public class AbandonAttack {
 
 		if (!TownyUniverse.getInstance().getPermissionSource().testPermission(player, SiegeWarPermissionNodes.SIEGEWAR_NATION_SIEGE_ABANDON.getNode()))
 			throw new TownyException(Translatable.of("msg_err_action_disable_missing_node", SiegeWarPermissionNodes.SIEGEWAR_NATION_SIEGE_ABANDON.getNode()));
+	}
 
-		Confirmation
-			.runOnAccept(()-> abandonAttack(siege))
-			.runOnCancel(()-> Messaging.sendMsg(player, Translatable.of("msg_abandon_action_cancelled")))
-			.sendTo(player);
+	private static void confirmRemoteAbandon(Player player, Siege siege) {
+		try {
+			validateAbandonRequest(player, siege);
+			var resident = TownyAPI.getInstance().getResident(player);
+			if (resident == null || resident.getNationOrNull() != siege.getAttacker())
+				throw new TownyException(Translatable.of("msg_err_you_arent_able_to_abandon_or_surrender_this_siege"));
+			RemoteSiegeEndRequestEvent.requestBanner(siege, player, RemoteSiegeEndRequestEvent.Action.ATTACKER_ABANDON);
+		} catch (TownyException exception) {
+			Messaging.sendErrorMsg(player, exception.getMessage());
+		}
 	}
 
     public static void abandonAttack(Siege siege) {
-		if (!siege.isSiegeTypeAvailable())
+		if (!siege.isLocalGameplayActive() || !siege.isSiegeTypeAvailable())
 			return;
 
 		//Send global message
@@ -61,7 +85,7 @@ public class AbandonAttack {
 		}
 	}
 
-	private static Translatable getAbandonMessage(Siege siege) {
+	public static Translatable getAbandonMessage(Siege siege) {
 		if (siege.isCustomSiegeType())
 			return Translatable.of(siege.hasCompletedAllBattleSessions()
 					? "msg_custom_siege_attacker_abandon_confirmed" : "msg_custom_siege_attacker_abandon",

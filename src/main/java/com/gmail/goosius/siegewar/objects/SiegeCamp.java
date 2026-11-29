@@ -35,6 +35,7 @@ public class SiegeCamp {
 	private boolean skipSiegeCamp;
 	private boolean skipSiegeValidation;
 	private boolean legacyPlayerEventsEnabled = true;
+	private boolean instanceTakeover;
 	private final Town targetTown;
 	private final Government attacker;
 	private final Government defender;
@@ -136,6 +137,11 @@ public class SiegeCamp {
 		legacyPlayerEventsEnabled = enabled;
 	}
 
+	public boolean isInstanceTakeover() { return instanceTakeover; }
+
+	/** Marks a request consumed by an instance provider; the legacy engine must never run it. */
+	public void markInstanceTakeover() { instanceTakeover = true; }
+
 	/**
 	 * @return the targetTown
 	 */
@@ -196,6 +202,8 @@ public class SiegeCamp {
 	 * Starts the Siege after the success of the SiegeCamp.
 	 */
 	public void startSiege() {
+		if (instanceTakeover)
+			return;
 		SiegeTypeDefinition definition = customSiegeTypeId == null ? null : SiegeTypeRegistry.getDefinition(customSiegeTypeId);
 		if (customSiegeTypeId != null && (definition == null || !SiegeTypeRegistry.isAvailable(customSiegeTypeId)
 				|| definition.getBaseType() != siegeType)) {

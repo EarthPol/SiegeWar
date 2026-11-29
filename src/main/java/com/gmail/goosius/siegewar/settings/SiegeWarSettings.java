@@ -41,6 +41,10 @@ public class SiegeWarSettings {
 		return Settings.getBoolean(ConfigNodes.WAR_SIEGE_ENABLED);
 	}
 
+	public static boolean areInstancedSiegesRequired() {
+		return Settings.getBoolean(ConfigNodes.WAR_SIEGE_INSTANCED_REQUIRED);
+	}
+
 	public static boolean getWarSiegeAbandonEnabled() {
 		return Settings.getBoolean(ConfigNodes.WAR_SIEGE_ABANDON_ENABLED);
 	}

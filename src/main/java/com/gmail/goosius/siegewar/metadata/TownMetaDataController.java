@@ -175,6 +175,12 @@ public class TownMetaDataController {
 		}
 	}
 
+	/** Stage both native immunity values for the remote outcome's single town save. */
+	public static void setRemoteConquestImmunities(Town town, long siegeEnd, long revoltEnd) {
+		MetaDataUtil.setLong(town, siegeImmunityEndTime, siegeEnd, false);
+		MetaDataUtil.setLong(town, revoltImmunityEndTime, revoltEnd, false);
+	}
+
 	public static boolean hasPlunderDebt(Town town) {
 		return MetaDataUtil.hasMeta(town, plunderDebtDays);
 	}

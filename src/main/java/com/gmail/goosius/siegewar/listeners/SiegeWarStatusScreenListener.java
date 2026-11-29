@@ -7,14 +7,19 @@ import java.util.List;
 import com.gmail.goosius.siegewar.TownOccupationController;
 import com.gmail.goosius.siegewar.utils.SiegeWarTownPeacefulnessUtil;
 import com.palmergames.bukkit.towny.TownyAPI;
+import org.bukkit.NamespacedKey;
 import org.bukkit.command.CommandSender;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.jetbrains.annotations.NotNull;
 
 import com.gmail.goosius.siegewar.SiegeController;
+import com.gmail.goosius.siegewar.SiegeTypeRegistry;
+import com.gmail.goosius.siegewar.api.RemoteSiegeHudProvider;
 import com.gmail.goosius.siegewar.enums.SiegeSide;
 import com.gmail.goosius.siegewar.enums.SiegeStatus;
+import com.gmail.goosius.siegewar.enums.SiegeType;
+import com.gmail.goosius.siegewar.hud.SiegeHUDManager;
 import com.gmail.goosius.siegewar.metadata.NationMetaDataController;
 import com.gmail.goosius.siegewar.metadata.ResidentMetaDataController;
 import com.gmail.goosius.siegewar.metadata.TownMetaDataController;
@@ -278,10 +283,13 @@ public class SiegeWarStatusScreenListener implements Listener {
 			//[Sieged]
 			//...
 	        immunity = TownMetaDataController.getSiegeImmunityEndTime(town);
-	        if (SiegeController.hasSiege(town)) {
+	        Siege siege = SiegeController.getSiege(town);
+	        var remote = SiegeHUDManager.findRemoteSiege(town, siege);
+	        if (remote != null) {
+				addSiegeHover(event, translator, getRemoteStatusLines(remote, translator, event.getCommandSender()));
+	        } else if (siege != null) {
 				//Create the text inside the hover item
 	        	List<String> out = new ArrayList<>();
-				Siege siege = SiegeController.getSiege(town);
 				SiegeStatus siegeStatus= siege.getStatus();
 				String time = immunity == -1l ? translator.of("msg_permanent") : TimeMgmt.getFormattedTimeValue(immunity- System.currentTimeMillis());
 
@@ -336,16 +344,7 @@ public class SiegeWarStatusScreenListener implements Listener {
 						out.add(translator.of("status_town_siege_immunity_timer", time));
 	            }
 
-				//Add the hover item to the screen
-				Component hoverText = Component.empty();
-				hoverText = hoverText.append(TownyComponents.miniMessage(translator.of("status_town_siege")));
-				for (String line : out) {
-					hoverText = hoverText.append(Component.newline().append(TownyComponents.miniMessage(line)));
-				}
-				event.getStatusScreen().addComponentOf("siegeWar_siegeHover", 
-						Component.empty()
-							.append(TownyComponents.miniMessage(hoverFormat(translator.of("status_sieged")))
-							.hoverEvent(HoverEvent.showText(hoverText))));
+				addSiegeHover(event, translator, out);
 
 	        } else {
 				//[Siege-Immunity]
@@ -365,14 +364,80 @@ public class SiegeWarStatusScreenListener implements Listener {
 		}
 	}
 
+	private void addSiegeHover(TownStatusScreenEvent event, Translator translator, List<String> lines) {
+		Component hoverText = TownyComponents.miniMessage(translator.of("status_town_siege"));
+		for (String line : lines) {
+			hoverText = hoverText.append(Component.newline().append(TownyComponents.miniMessage(line)));
+		}
+		event.getStatusScreen().addComponentOf("siegeWar_siegeHover",
+				Component.empty().append(TownyComponents.miniMessage(hoverFormat(translator.of("status_sieged")))
+						.hoverEvent(HoverEvent.showText(hoverText))));
+	}
+
+	private static List<String> getRemoteStatusLines(RemoteSiegeHudProvider.View siege, Translator translator, CommandSender sender) {
+		List<String> out = new ArrayList<>();
+		out.add(translator.of("status_town_siege_attacker", siege.attackerName()));
+		out.add(translator.of("status_town_siege_defender", siege.defenderName()));
+
+		var type = SiegeTypeRegistry.getDefinition(siege.siegeTypeId());
+		String typeName;
+		if (type != null) {
+			typeName = type.getTranslatedName().translate(translator.locale());
+		} else if (siege.siegeTypeId().equals(new NamespacedKey("siegewar", "revolt"))) {
+			typeName = SiegeType.REVOLT.getTranslatedName().translate(translator.locale());
+		} else if (siege.siegeTypeId().equals(new NamespacedKey("siegewar", "conquest"))) {
+			typeName = SiegeType.CONQUEST.getTranslatedName().translate(translator.locale());
+		} else {
+			typeName = translator.of("siege_type_unavailable", siege.siegeTypeId().toString());
+		}
+		out.add(translator.of("status_town_siege_type", typeName));
+		if (siege.phase().isActive() && TownyEconomyHandler.isActive())
+			out.add(translator.of("status_town_siege_status_warchest", TownyEconomyHandler.getFormattedBalance(siege.warChestMinor() / 100.0)));
+		out.add(translator.of("status_town_siege_progress", siege.battlesCompleted(), siege.battlesRequired()));
+		out.add(translator.of("status_town_siege_status", getStatusTownSiegeSummary(siege, translator)));
+
+		var details = siege.details();
+		int pending = siege.phase().isActive() && details != null ? details.pendingBalanceAdjustment() : 0;
+		out.add(getBalanceStatusLine(siege.siegeBalance(), pending, translator));
+		if (!siege.phase().isActive())
+			return out;
+
+		if (SiegeWarSettings.isBannerXYZTextEnabled() && details != null)
+			out.add(translator.of("status_town_siege_status_banner_xyz", details.bannerX(), details.bannerY(), details.bannerZ()));
+		out.add(translator.of("status_town_siege_battle"));
+		Resident[] residents = details == null ? new Resident[0] : details.bannerControllingResidents().stream()
+				.map(TownyAPI.getInstance()::getResident).filter(java.util.Objects::nonNull).toArray(Resident[]::new);
+		out.addAll(getBannerControlLines(siege.bannerSide(), siege.bannerControllers(), residents, translator, sender));
+		out.add(translator.of("status_town_siege_battle_points", siege.formattedAttackerPoints(), siege.formattedDefenderPoints()));
+		long remaining = siege.battleTimeRemainingMillis(System.currentTimeMillis());
+		out.add(translator.of("status_town_siege_battle_time_remaining",
+				remaining > 0 ? TimeMgmt.getFormattedTimeValue(remaining) : translator.of("msg_na")));
+		return out;
+	}
+
+	private static String getBalanceStatusLine(int balance, int pending, Translator translator) {
+		String line = translator.of("status_town_siege_status_siege_balance", balance);
+		return pending == 0 ? line : line + translator.of("status_town_siege_pending_balance_adjustment", (pending > 0 ? "+" : "") + pending);
+	}
+
+	private static Collection<String> getBannerControlLines(SiegeSide side, int count, Resident[] residents,
+			Translator translator, CommandSender sender) {
+		String sideName = side.getFormattedName().forLocale(sender);
+		if (side == SiegeSide.NOBODY)
+			return List.of(translator.of("status_town_banner_control_nobody", sideName));
+		String[] names = TownyFormatter.getFormattedNames(residents);
+		if (names.length > 34) {
+			names = java.util.Arrays.copyOf(names, 36);
+			names[35] = translator.of("status_town_reslist_overlength");
+		}
+		String prefix = translator.of("status_town_banner_control", sideName, count);
+		return names.length == 0 ? List.of(prefix) : ChatTools.listArr(names, prefix);
+	}
+
 	private Collection<String> getInProgressStatusLines(Siege siege, Translator translator, CommandSender sender) {
 		List<String> out = new ArrayList<>();
 		// > Balance: 530 | Pending: +130
-		String balanceLine = translator.of("status_town_siege_status_siege_balance", siege.getSiegeBalance());
-		int pending = SiegeWarBattleSessionUtil.calculateSiegeBalanceAdjustment(siege);
-		if(pending != 0)
-			balanceLine += translator.of("status_town_siege_pending_balance_adjustment", ((pending > 0 ? "+" : "") + pending));
-		out.add(balanceLine);
+		out.add(getBalanceStatusLine(siege.getSiegeBalance(), SiegeWarBattleSessionUtil.calculateSiegeBalanceAdjustment(siege), translator));
 
 		// > Banner XYZ: {2223,82,9877}
 		if(SiegeWarSettings.isBannerXYZTextEnabled()) {
@@ -389,30 +454,36 @@ public class SiegeWarStatusScreenListener implements Listener {
 		out.add(battle);
 
 		// > Banner Control: Attackers [4] Killbot401x, NerfeyMcNerferson, WarCriminal80372
-		if (siege.getBannerControllingSide() == SiegeSide.NOBODY) {
-			out.add(translator.of("status_town_banner_control_nobody", siege.getBannerControllingSide().getFormattedName().forLocale(sender)));
-		} else {
-			
-			String[] bannerControllingResidents = TownyFormatter.getFormattedNames(siege.getBannerControllingResidents().toArray(new Resident[0]));
-			if (bannerControllingResidents.length > 34) {
-				String[] entire = bannerControllingResidents;
-				bannerControllingResidents = new String[36];
-				System.arraycopy(entire, 0, bannerControllingResidents, 0, 35);
-				bannerControllingResidents[35] = translator.of("status_town_reslist_overlength");
-			}
-			out.addAll(ChatTools.listArr(bannerControllingResidents, translator.of("status_town_banner_control", siege.getBannerControllingSide().getFormattedName().forLocale(sender), siege.getBannerControllingResidents().size())));
-		}
+		var controllingResidents = siege.getBannerControllingResidents();
+		out.addAll(getBannerControlLines(siege.getBannerControllingSide(), controllingResidents.size(),
+				controllingResidents.toArray(new Resident[0]), translator, sender));
 
 		// > Points: +90 / -220
 		out.add(translator.of("status_town_siege_battle_points", siege.getFormattedAttackerBattlePoints(), siege.getFormattedDefenderBattlePoints()));
 
 		// > Time Remaining: 22 minutes
-		out.add(translator.of("status_town_siege_battle_time_remaining", siege.getFormattedBattleTimeRemaining(translator)));
+		out.add(translator.of("status_town_siege_battle_time_remaining",
+				siege.isRemoteControlled() ? translator.of("msg_na") : siege.getFormattedBattleTimeRemaining(translator)));
 		return out;
 	}
 
 	private String getMoney(double amount) {
 		return TownyEconomyHandler.isActive() ? TownyEconomyHandler.getFormattedBalance(amount) : String.valueOf(amount);
+	}
+
+	public static String getStatusTownSiegeSummary(RemoteSiegeHudProvider.View siege, Translator translator) {
+		return translator.of(switch (siege.phase()) {
+			case PROVISIONING -> "hud_remote_provisioning";
+			case PREPARATION -> "hud_remote_preparation";
+			case INTERMISSION -> "hud_remote_intermission";
+			case BATTLE -> "status_town_siege_status_in_progress";
+			case ATTACKER_ABANDON_PENDING -> "status_town_siege_status_pending_attacker_abandon";
+			case DEFENDER_SURRENDER_PENDING -> "status_town_siege_status_pending_defender_surrender";
+			case ATTACKER_WIN -> "hud_remote_attacker_win";
+			case DEFENDER_WIN -> "hud_remote_defender_win";
+			case FINISHED -> "hud_remote_finished";
+			case CANCELED -> "hud_remote_canceled";
+		});
 	}
 
 	public static String getStatusTownSiegeSummary(@NotNull Siege siege, Translator translator) {

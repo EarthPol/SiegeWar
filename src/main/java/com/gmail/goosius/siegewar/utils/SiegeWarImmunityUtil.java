@@ -25,8 +25,7 @@ public class SiegeWarImmunityUtil {
 	 * @param town the town which was besieged
 	 */
 	public static void grantRevoltImmunityAfterEndedSiege(Town town) {
-		long revoltImmunityDurationMillis = (long)(SiegeWarSettings.getRevoltImmunityPostSiegeHours() * TimeMgmt.ONE_HOUR_IN_MILLIS);
-		TownMetaDataController.setRevoltImmunityEndTime(town, System.currentTimeMillis() + revoltImmunityDurationMillis);
+		TownMetaDataController.setRevoltImmunityEndTime(town, revoltImmunityEndTime(System.currentTimeMillis()));
 		town.save();
 	}
 
@@ -36,12 +35,21 @@ public class SiegeWarImmunityUtil {
 	 * @param town the town which was besieged
 	 */
 	public static void grantSiegeImmunityAfterEndedSiege(Town town) {
+		TownMetaDataController.setSiegeImmunityEndTime(town, siegeImmunityEndTime(town, System.currentTimeMillis()));
+		town.save();
+	}
+
+	public static long revoltImmunityEndTime(long endedAtMillis) {
+		long duration = (long)(SiegeWarSettings.getRevoltImmunityPostSiegeHours() * TimeMgmt.ONE_HOUR_IN_MILLIS);
+		return endedAtMillis + duration;
+	}
+
+	public static long siegeImmunityEndTime(Town town, long endedAtMillis) {
 		long siegeImmunityDurationMillis = (long)(SiegeWarSettings.getSiegeImmunityPostSiegeHours() * TimeMgmt.ONE_HOUR_IN_MILLIS);
 		if(town.isCapital())
 			siegeImmunityDurationMillis = siegeImmunityDurationMillis * CAPITAL_IMMUNITY_DURATION_MULTIPLIER;
 
-		TownMetaDataController.setSiegeImmunityEndTime(town, System.currentTimeMillis() + siegeImmunityDurationMillis);
-		town.save();
+		return endedAtMillis + siegeImmunityDurationMillis;
 	}
 
 	public static void evaluateExpiredImmunities() {

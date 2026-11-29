@@ -39,7 +39,7 @@ public class SiegeWarMoneyUtil {
 	 * @param winningGovernment the winning Government
 	 */
 	public static void handleWarChest(Siege siege, Government winningGovernment) {
-		if (!siege.getSiegeType().paysWarChest() || !TownyEconomyHandler.isActive()) // Not a CONQUEST Siege.
+		if (siege.isRemoteControlled() || !siege.getSiegeType().paysWarChest() || !TownyEconomyHandler.isActive()) // Not a CONQUEST Siege.
 			return;
         
 		giveWarChestTo(winningGovernment,

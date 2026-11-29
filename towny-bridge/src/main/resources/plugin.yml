@@ -1,0 +1,23 @@
+name: SiegeTownyBridge
+version: ${project.version}
+main: com.earthpol.siege.bridge.paper.TownyBridgePlugin
+api-version: '1.21.8'
+folia-supported: true
+depend: [Towny]
+softdepend: [EPMCChat, SiegeWar]
+commands:
+  siegebridge:
+    description: Durable Towny siege control and local policy
+    aliases: [stb]
+    usage: /<command> help
+permissions:
+  siegebridge.admin:
+    default: op
+  siegebridge.declare:
+    default: false
+  siegebridge.declare.nation:
+    default: false
+  siegebridge.participate:
+    default: false
+  siegebridge.spectate:
+    default: false

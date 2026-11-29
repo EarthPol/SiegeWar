@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "enabled": false,
+  "coordinatorUrl": "http://127.0.0.1:8081",
+  "tokenEnvironment": "SIEGE_PROXY_TOKEN",
+  "mainServerName": "towny",
+  "workerServerNames": ["eu-1"],
+  "pollMillis": 250
+}

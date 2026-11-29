@@ -49,6 +49,8 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class Siege {
 	private UUID uuid;
+	private boolean remoteControlled;
+	private UUID remoteOutcomeId;
 	private long startedAtMillis;
 	private long endedAtMillis;
 	private SiegeType siegeType;
@@ -194,6 +196,27 @@ public class Siege {
 	public void setUUID(UUID uuid) {
 		if (uuid == null) throw new IllegalArgumentException("UUID cannot be null");
 		this.uuid = uuid;
+	}
+
+	/** True when a siege instance owns combat, points and battle scheduling for this record. */
+	public boolean isRemoteControlled() {
+		return remoteControlled;
+	}
+
+	public void setRemoteControlled(boolean remoteControlled) {
+		this.remoteControlled = remoteControlled;
+	}
+
+	public boolean isLocalGameplayActive() {
+		return !isRemoteControlled() && getStatus().isActive();
+	}
+
+	public UUID getRemoteOutcomeId() {
+		return remoteOutcomeId;
+	}
+
+	public void setRemoteOutcomeId(UUID remoteOutcomeId) {
+		this.remoteOutcomeId = remoteOutcomeId;
 	}
 
 	public long getStartedAtMillis() {

@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,6 +19,8 @@ import com.gmail.goosius.siegewar.enums.SiegeStatus;
 import com.gmail.goosius.siegewar.enums.SiegeType;
 import com.gmail.goosius.siegewar.events.PreSiegeCampEvent;
 import com.gmail.goosius.siegewar.events.PreSiegeEndEvent;
+import com.gmail.goosius.siegewar.events.RemoteSiegeEndRequestEvent;
+import com.gmail.goosius.siegewar.events.RemoteSiegeEndRequestEvent.Action;
 import com.gmail.goosius.siegewar.events.SiegePrepareEvent;
 import com.gmail.goosius.siegewar.events.SiegeStartedEvent;
 import com.gmail.goosius.siegewar.events.SiegeCompletedEvent;
@@ -50,6 +53,8 @@ import org.jetbrains.annotations.Nullable;
 import com.gmail.goosius.siegewar.metadata.SiegeMetaDataController;
 import com.gmail.goosius.siegewar.objects.Siege;
 import com.gmail.goosius.siegewar.objects.SiegeCamp;
+import com.gmail.goosius.siegewar.playeractions.AbandonAttack;
+import com.gmail.goosius.siegewar.playeractions.SurrenderDefence;
 import com.gmail.goosius.siegewar.playeractions.StartConquestSiege;
 import com.gmail.goosius.siegewar.playeractions.StartRevoltSiege;
 import com.gmail.goosius.siegewar.utils.SiegeWarImmunityUtil;
@@ -94,6 +99,10 @@ public class SiegeController {
 	}
 
 	public static void saveSiege(Siege siege) {
+		if (siege.isRemoteControlled()) {
+			SiegeMetaDataController.saveRemoteConquest(siege);
+			return;
+		}
 		Town town = siege.getTown();
 		SiegeMetaDataController.setPlayerSideOverrides(town, siege.isPlayerSideOverridesEnabled(), siege.getPlayerSideOverrides());
 		if (siege.getStartedAtMillis() <= 0L)
@@ -241,6 +250,13 @@ public class SiegeController {
 		if (SiegeMetaDataController.getSiegeStatus(town).isEmpty())
 			return false;
 		siege.setStatus(SiegeStatus.parseString(SiegeMetaDataController.getSiegeStatus(town)));
+		siege.setRemoteControlled(SiegeMetaDataController.isRemoteControlled(town));
+		if (siege.isRemoteControlled()) {
+			siege.setRemoteOutcomeId(SiegeMetaDataController.getRemoteOutcomeId(town));
+			if (!siege.getStatus().isActive())
+				siege.setSiegeWinner(siege.getStatus().attackersWon() ? SiegeSide.ATTACKERS
+						: siege.getStatus().defendersWon() ? SiegeSide.DEFENDERS : SiegeSide.NOBODY);
+		}
 
 		//Load siege progress
 		siege.setNumBattleSessionsCompleted(SiegeMetaDataController.getNumBattleSessionsCompleted(town));
@@ -285,6 +301,247 @@ public class SiegeController {
 		return true;
 	}
 
+	/** Validate native ownership before reserving a remote conquest's costs on Towny. */
+	public static void validateRemoteConquest(UUID siegeId, Town town) {
+		validateRemoteSiege(siegeId, town, new NamespacedKey("siegewar", "conquest"));
+	}
+
+	public static void validateRemoteSiege(UUID siegeId, Town town, NamespacedKey typeId) {
+		Siege existing = getSiege(town);
+		boolean replacesHistory = !typeId.equals(new NamespacedKey("siegewar", "conquest"));
+		if (town.isRuined() || (existing != null && (!existing.isRemoteControlled() || !existing.getUUID().equals(siegeId))
+				&& (existing.getStatus().isActive() || !replacesHistory)))
+			throw new IllegalStateException("Town already has another native siege or is ruined: " + town.getName());
+	}
+
+	private static SiegeType remoteSiegeType(NamespacedKey typeId) {
+		if (typeId.getNamespace().equals("siegewar"))
+			return SiegeType.parseString(typeId.getKey().toUpperCase(java.util.Locale.ROOT));
+		var definition = SiegeTypeRegistry.getDefinition(typeId);
+		if (definition == null || !SiegeTypeRegistry.isAvailable(typeId))
+			throw new IllegalStateException("Remote siege type is unavailable: " + typeId);
+		return definition.getBaseType();
+	}
+
+	/**
+	 * Publish a remote-owned conquest to the native Towny/SiegeWar record.
+	 * Call on the Towny global scheduler after confirming the declaration's economy effects.
+	 */
+	public static Siege registerRemoteConquest(UUID siegeId, Town town, Nation attacker, Location banner,
+			long declaredAtMillis, int requiredSessions, double warChest, @Nullable Resident starter) {
+		return registerRemoteConquest(siegeId, town, attacker, banner, declaredAtMillis, requiredSessions, warChest,
+				starter, true);
+	}
+
+	public static Siege registerRemoteConquest(UUID siegeId, Town town, Nation attacker, Location banner,
+			long declaredAtMillis, int requiredSessions, double warChest, @Nullable Resident starter, boolean announce) {
+		return registerRemoteSiege(siegeId, town, attacker, banner, declaredAtMillis, requiredSessions, warChest,
+				starter, new NamespacedKey("siegewar", "conquest"), Map.of(), announce);
+	}
+
+	/** Mirrors a coordinator-accepted declaration on Towny's global scheduler. */
+	public static Siege registerRemoteSiege(UUID siegeId, Town town, Nation attacker, Location banner,
+			long declaredAtMillis, int requiredSessions, double warChest, @Nullable Resident starter,
+			NamespacedKey typeId, Map<String, String> customData, boolean announce) {
+		validateRemoteSiege(siegeId, town, typeId);
+		if (banner.getWorld() == null || declaredAtMillis <= 0L || !Double.isFinite(warChest) || warChest < 0)
+			throw new IllegalArgumentException("Invalid remote siege declaration");
+		Siege existing = getSiege(town);
+		if (existing != null && siegeId.equals(existing.getUUID())) {
+			if (!existing.getAttacker().getUUID().equals(attacker.getUUID())
+					|| !existing.getSiegeTypeId().equals(typeId)
+					|| !existing.getFlagLocation().equals(banner)
+					|| existing.getStartedAtMillis() != declaredAtMillis
+					|| existing.getBattleSessionsRequired() != requiredSessions
+					|| Double.compare(existing.getWarChestAmount(), warChest) != 0)
+				throw new IllegalStateException("Remote siege declaration conflicts with the native record");
+			return existing;
+		}
+		Siege siege = new Siege(town);
+		siege.setUUID(siegeId);
+		siege.setRemoteControlled(true);
+		siege.setSiegeType(remoteSiegeType(typeId));
+		if (!typeId.getNamespace().equals("siegewar"))
+			siege.setCustomSiegeTypeId(typeId);
+		siege.setCustomData(customData);
+		siege.setAttacker(attacker);
+		siege.setDefender(town);
+		siege.setStatus(SiegeStatus.IN_PROGRESS);
+		siege.setFlagLocation(banner.clone());
+		siege.setStartedAtMillis(declaredAtMillis);
+		siege.setBattleSessionsRequired(requiredSessions);
+		siege.setWarChestAmount(warChest);
+		saveSiege(siege);
+		putTownInSiegeMap(town, siege);
+		if (existing == null)
+			siegedTowns.add(town);
+		if (announce) {
+			Translatable message = getGlobalSiegeStartMessage(siege);
+			announceRemoteSiege(message);
+			Player starterPlayer = starter == null ? null : starter.getPlayer();
+			Town starterTown = starter == null ? null : starter.getTownOrNull();
+			if (starterPlayer == null || starterTown == null)
+				Bukkit.getPluginManager().callEvent(new SiegeStartedEvent(siege, message));
+			else
+				Bukkit.getPluginManager().callEvent(new SiegeWarStartEvent(siege, starterTown, starterPlayer,
+						message.defaultLocale()));
+		}
+		return siege;
+	}
+
+	/** Native revolt leaves the occupying nation once, after the remote declaration is accepted. */
+	public static boolean releaseRemoteRevoltOccupation(UUID siegeId, Town town) {
+		Siege siege = requireRemoteSiege(siegeId, town);
+		if (siege.getSiegeType() != SiegeType.REVOLT || siege.isCustomSiegeType() || !siege.getStatus().isActive())
+			throw new IllegalStateException("Occupation can only be released for an accepted built-in revolt");
+		if (!town.hasNation() && !town.isConquered())
+			return false;
+		if (!TownOccupationController.isTownOccupied(town) || town.getNationOrNull() != siege.getAttacker())
+			throw new IllegalStateException("Revolt town's occupying nation changed before release");
+		TownOccupationController.removeTownOccupation(town);
+		return true;
+	}
+
+	public static void markRemoteEnding(UUID siegeId, Town town, Action action) {
+		SiegeStatus pending = switch (action) {
+			case ATTACKER_ABANDON -> SiegeStatus.PENDING_ATTACKER_ABANDON;
+			case DEFENDER_SURRENDER -> SiegeStatus.PENDING_DEFENDER_SURRENDER;
+			case CUSTOM -> throw new IllegalArgumentException("Only banner actions have a pending native status");
+		};
+		Siege siege = requireRemoteSiege(siegeId, town);
+		if (siege.getStatus() == pending)
+			return;
+		if (siege.getStatus() != SiegeStatus.IN_PROGRESS)
+			throw new IllegalStateException("Remote siege already has a different outcome");
+		siege.setStatus(pending);
+		Translatable message = action == Action.ATTACKER_ABANDON
+				? AbandonAttack.getAbandonMessage(siege) : SurrenderDefence.getSurrenderMessage(siege);
+		saveSiege(siege);
+		announceRemoteSiege(message);
+	}
+
+	/**
+	 * Apply the accepted worker outcome to native history and immunity. The caller owns the
+	 * journaled economy effects and must confirm them before publishing the native result.
+	 */
+	public static void completeRemoteConquest(UUID siegeId, Town town, UUID outcomeId, SiegeSide winner,
+			int finalBalance, int sessionsCompleted, long endedAtMillis) {
+		completeRemoteConquest(siegeId, town, outcomeId, winner, finalBalance, sessionsCompleted, endedAtMillis, true);
+	}
+
+	public static void completeRemoteConquest(UUID siegeId, Town town, UUID outcomeId, SiegeSide winner,
+			int finalBalance, int sessionsCompleted, long endedAtMillis, boolean announce) {
+		completeRemoteSiege(siegeId, town, outcomeId, winner, finalBalance, sessionsCompleted,
+				endedAtMillis, null, null, null, announce);
+	}
+
+	public static void completeRemoteSiege(UUID siegeId, Town town, UUID outcomeId, SiegeSide winner,
+			int finalBalance, int sessionsCompleted, long endedAtMillis, @Nullable Action action,
+			@Nullable NamespacedKey victoryId, @Nullable Translatable victoryName, boolean announce) {
+		Objects.requireNonNull(outcomeId, "outcomeId");
+		Objects.requireNonNull(winner, "winner");
+		if ((victoryId == null) != (victoryName == null) || (victoryId != null && action != Action.CUSTOM)
+				|| (action == Action.ATTACKER_ABANDON && winner != SiegeSide.DEFENDERS)
+				|| (action == Action.DEFENDER_SURRENDER && winner != SiegeSide.ATTACKERS))
+			throw new IllegalArgumentException("Invalid remote siege outcome");
+		Siege siege = requireRemoteSiege(siegeId, town);
+		if (outcomeId.equals(siege.getRemoteOutcomeId())) {
+			if (siege.getSiegeWinner() != winner || siege.getSiegeBalance() != finalBalance
+					|| siege.getNumBattleSessionsCompleted() != sessionsCompleted || siege.getEndedAtMillis() != endedAtMillis
+					|| !Objects.equals(siege.getCustomVictoryId(), victoryId)
+					|| (victoryName != null && !siege.getCustomVictoryName().defaultLocale().equals(victoryName.defaultLocale()))
+					|| (action == Action.ATTACKER_ABANDON) != (siege.getStatus() == SiegeStatus.ATTACKER_ABANDON)
+					|| (action == Action.DEFENDER_SURRENDER) != (siege.getStatus() == SiegeStatus.DEFENDER_SURRENDER))
+				throw new IllegalStateException("Remote siege outcome conflicts with the native record");
+			return;
+		}
+		if (siege.getRemoteOutcomeId() != null || !siege.getStatus().isActive())
+			throw new IllegalStateException("Remote siege already has a different native result");
+		if (endedAtMillis < siege.getStartedAtMillis() || sessionsCompleted < 0
+				|| sessionsCompleted > siege.getBattleSessionsRequired())
+			throw new IllegalArgumentException("Invalid terminal remote siege progress");
+		siege.setSiegeBalance(finalBalance);
+		siege.setNumBattleSessionsCompleted(sessionsCompleted);
+		siege.setAttackerBattlePoints(0);
+		siege.setDefenderBattlePoints(0);
+		siege.setEndedAtMillis(endedAtMillis);
+		siege.setSiegeWinner(winner);
+		Translatable message = remoteOutcomeMessage(siege, winner, action, victoryId, victoryName);
+		siege.setEndMessage(message.defaultLocale());
+		siege.setRemoteOutcomeId(outcomeId);
+		SiegeWarSiegeCompletionUtil.completeRemoteConquest(siege, announce);
+		if (announce) {
+			announceRemoteSiege(message);
+			Bukkit.getPluginManager().callEvent(new SiegeCompletedEvent(siege));
+		}
+	}
+
+	private static Siege requireRemoteSiege(UUID siegeId, Town town) {
+		Siege siege = getSiege(town);
+		if (siege == null || !siege.isRemoteControlled() || !siege.getUUID().equals(siegeId))
+			throw new IllegalStateException("No matching remote-owned native siege for " + town.getName());
+		return siege;
+	}
+
+	static void requestRemoteCompletion(Siege siege, SiegeSide winner,
+			@Nullable NamespacedKey victoryId, @Nullable Translatable victoryName) throws TownyException {
+		requireRemoteSiege(siege.getUUID(), siege.getTown());
+		if (siege.getStatus() != SiegeStatus.IN_PROGRESS)
+			throw new TownyException(Translatable.of("msg_err_town_cannot_end_siege_as_finished"));
+		if (!completingSieges.add(siege.getUUID()))
+			return;
+		try {
+			PreSiegeEndEvent event = new PreSiegeEndEvent(siege, winner, victoryId, victoryName);
+			Bukkit.getPluginManager().callEvent(event);
+			if (!event.isCancelled())
+				RemoteSiegeEndRequestEvent.requestCustom(siege, event.getSiegeWinner(), event.getCustomVictoryId(), event.getCustomVictoryName());
+		} finally {
+			completingSieges.remove(siege.getUUID());
+		}
+	}
+
+	private static Translatable remoteOutcomeMessage(Siege siege, SiegeSide winner, @Nullable Action action,
+			@Nullable NamespacedKey victoryId, @Nullable Translatable victoryName) {
+		if (action == Action.ATTACKER_ABANDON) {
+			siege.setStatus(SiegeStatus.ATTACKER_ABANDON);
+			return AbandonAttack.getAbandonMessage(siege);
+		}
+		if (action == Action.DEFENDER_SURRENDER) {
+			siege.setStatus(SiegeStatus.DEFENDER_SURRENDER);
+			return SurrenderDefence.getSurrenderMessage(siege);
+		}
+		if (victoryId != null) {
+			siege.setCustomVictory(victoryId, victoryName);
+			siege.setStatus(switch (winner) {
+				case ATTACKERS -> SiegeStatus.ATTACKER_CLOSE_WIN;
+				case DEFENDERS -> SiegeStatus.DEFENDER_CLOSE_WIN;
+				case NOBODY -> SiegeStatus.UNKNOWN;
+			});
+			return winner == SiegeSide.NOBODY
+					? Translatable.of("msg_siege_custom_result", siege.getTranslatedSiegeTypeName(), siege.getTown().getName(), victoryName)
+					: Translatable.of("msg_siege_custom_victory", siege.getTranslatedSiegeTypeName(), siege.getTown().getName(),
+							(winner == SiegeSide.ATTACKERS ? siege.getAttacker() : siege.getDefender()).getName(), victoryName);
+		}
+		return switch (winner) {
+			case ATTACKERS -> AttackerTimedWin.prepareTimedWin(siege);
+			case DEFENDERS -> DefenderTimedWin.prepareTimedWin(siege);
+			case NOBODY -> {
+				siege.setStatus(SiegeStatus.UNKNOWN);
+				yield Translatable.literal("The siege of " + siege.getTown().getName() + " was cancelled.");
+			}
+		};
+	}
+
+	private static void announceRemoteSiege(Translatable message) {
+		SiegeWar.info(message.defaultLocale());
+		for (Player player : Bukkit.getOnlinePlayers()) {
+			SiegeWar.getSiegeWar().getScheduler().runLater(player, () -> {
+				if (TownyAPI.getInstance().isTownyWorld(player.getWorld()))
+					Messaging.sendMsg(player, message);
+			}, 1L);
+		}
+	}
+
 	/**
 	 * End the given siege
 	 * 
@@ -309,7 +566,7 @@ public class SiegeController {
 
 	private static boolean completeSiege(Siege siege, SiegeSide winner, NamespacedKey victoryId,
 			Translatable victoryName, SiegeStatus standardStatus, Translatable standardMessage) {
-		if (getSiege(siege.getTown()) != siege || !siege.getStatus().isActive() || !siege.isSiegeTypeAvailable()
+		if (getSiege(siege.getTown()) != siege || !siege.isLocalGameplayActive() || !siege.isSiegeTypeAvailable()
 				|| !completingSieges.add(siege.getUUID()))
 			return false;
 		try {
@@ -369,6 +626,8 @@ public class SiegeController {
 	 * @param siege
 	 */
 	public static void endSiegeWithNoWinner(Siege siege) {
+		if (siege.isRemoteControlled())
+			return;
 		siege.setSiegeWinner(SiegeSide.NOBODY);
 		siege.setStatus(SiegeStatus.UNKNOWN);
 		SiegeWarSiegeCompletionUtil.setCommonSiegeCompletionValues(siege);
@@ -383,8 +642,10 @@ public class SiegeController {
 	 * @param siege the siege
 	 */
 	public static void removeSiege(Siege siege, SiegeRemoveReason reason) {
-		//End siege if it is not already ended
-		if(siege.getStatus().isActive()) {
+		if (siege.isRemoteControlled() && siege.getStatus().isActive() && reason == SiegeRemoveReason.ADMIN_COMMAND)
+			return;
+		//End a local siege if it is not already ended.
+		if (siege.isLocalGameplayActive()) {
 			try {
 				endSiegeWithNoWinner(siege);
 			} catch (Exception e) {
@@ -424,6 +685,11 @@ public class SiegeController {
 
 	public static boolean hasActiveSiege(Town town) {
 		return hasSiege(town) && getSiege(town).getStatus().isActive();
+	}
+
+	public static boolean hasLocalGameplayActive(Town town) {
+		Siege siege = getSiege(town);
+		return siege != null && siege.isLocalGameplayActive();
 	}
 
 	public static Collection<Town> getSiegedTowns() {
@@ -488,7 +754,7 @@ public class SiegeController {
 		int distanceToResultSiege = 0;
 		int distanceToCandidateSiege = 0;
 		for (Siege candidateSiege : getSieges()) {
-			if (candidateSiege.isSiegeTypeAvailable() && candidateSiege.getStatus().isActive()) {
+			if (candidateSiege.isSiegeTypeAvailable() && candidateSiege.isLocalGameplayActive()) {
 				Block flagBlock = candidateSiege.getFlagBlock();
 				if (flagBlock == null || !flagBlock.getWorld().getName().equals(loc.getWorld().getName()))
 					continue;
@@ -831,6 +1097,8 @@ public class SiegeController {
 	}
 
 	public static void startSiegeCampProcess(SiegeCamp camp) throws TownyException {
+		if (camp.isInstanceTakeover())
+			return;
 		SiegeType preparedType = camp.getSiegeType();
 		if (camp.isLegacyPlayerEventsEnabled()) {
 			PreSiegeCampEvent event = new PreSiegeCampEvent(camp);
@@ -845,6 +1113,17 @@ public class SiegeController {
 			throw new TownyException(Translatable.of("msg_err_cannot_start_siege_due_to_siege_immunity"));
 		if (hasSiegeCamp(camp.getTargetTown()))
 			throw new TownyException(Translatable.of("msg_err_town_already_has_a_siege_assembly"));
+		if (camp.isLegacyPlayerEventsEnabled() && camp.getPlayer() != null || camp.getCustomSiegeTypeId() != null) {
+			com.gmail.goosius.siegewar.events.SiegeInstanceTakeoverEvent takeover =
+					new com.gmail.goosius.siegewar.events.SiegeInstanceTakeoverEvent(camp);
+			Bukkit.getPluginManager().callEvent(takeover);
+			if (takeover.isHandled()) {
+				camp.markInstanceTakeover();
+				return;
+			}
+			if (SiegeWarSettings.areInstancedSiegesRequired())
+				throw new TownyException(Translatable.literal("The siege instance controller is unavailable. Please try again later."));
+		}
 		if (SiegeWarSettings.areSiegeCampsEnabled() && !camp.isSkipSiegeCamp()) {
 			if (camp.getPlayer() == null || camp.getTownOfSiegeStarter() == null)
 				throw new TownyException(Translatable.of("msg_err_siege_start_requires_player"));

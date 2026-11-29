@@ -30,7 +30,7 @@ public class CosmeticUtil {
 	public static void evaluateBeacons() {
 		for (Player player : Bukkit.getOnlinePlayers()) {
             for (Siege siege : SiegeController.getSieges()) {
-				if (!siege.getStatus().isActive())
+				if (!siege.isLocalGameplayActive())
 					continue;
 				
                 if (SiegeWarDistanceUtil.isInSiegeZone((Entity) player, siege))
@@ -40,6 +40,8 @@ public class CosmeticUtil {
 	}
 
 	public static void removeFakeBeacons(Siege siege) {
+		if (siege.isRemoteControlled())
+			return;
 		for (Player player : Bukkit.getOnlinePlayers()) {
 			if (SiegeWarDistanceUtil.isInSiegeZone((Entity) player, siege))
                 removeFakeBeacon(player, siege.getFlagLocation());
@@ -48,7 +50,7 @@ public class CosmeticUtil {
 
 	public static void removeFakeBeacons(Player player) {
 		for (Siege siege : SiegeController.getSieges()) {
-			if (SiegeWarDistanceUtil.isInSiegeZone((Entity) player, siege))
+			if (!siege.isRemoteControlled() && SiegeWarDistanceUtil.isInSiegeZone((Entity) player, siege))
 				removeFakeBeacon(player, siege.getFlagLocation());
 		}
 	}

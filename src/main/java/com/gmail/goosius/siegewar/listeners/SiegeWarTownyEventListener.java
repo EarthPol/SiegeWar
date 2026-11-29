@@ -262,7 +262,7 @@ public class SiegeWarTownyEventListener implements Listener {
             return;
         if(event.getTown() == null)
             return;
-        if(SiegeController.hasActiveSiege(event.getTown()))
+        if(SiegeController.hasLocalGameplayActive(event.getTown()))
             event.setCancelled(false);
     }
     
@@ -277,7 +277,7 @@ public class SiegeWarTownyEventListener implements Listener {
                 && event.getOutlawLocation().getWorld() != null
                 && TownyAPI.getInstance().getTownyWorld(event.getOutlawLocation().getWorld()).isWarAllowed()
                 && event.getTown() != null
-                && SiegeController.hasActiveSiege(event.getTown())) {
+                && SiegeController.hasLocalGameplayActive(event.getTown())) {
     		event.setCancelled(true);
             }
     }

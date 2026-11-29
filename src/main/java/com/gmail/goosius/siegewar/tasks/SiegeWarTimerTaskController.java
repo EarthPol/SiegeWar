@@ -40,7 +40,7 @@ public class SiegeWarTimerTaskController {
 	 * @return true if the siege was ended by this method call      	   	
 	 */
 	private static boolean evaluateTimedSiegeOutcome(Siege siege) {
-		if (!siege.isSiegeTypeAvailable())
+		if (!siege.isSiegeTypeAvailable() || (siege.isRemoteControlled() && siege.getStatus().isActive()))
 			return false;
 		switch(siege.getStatus()) {
 			case IN_PROGRESS:

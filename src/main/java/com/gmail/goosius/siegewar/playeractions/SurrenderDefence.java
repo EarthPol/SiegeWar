@@ -2,14 +2,17 @@ package com.gmail.goosius.siegewar.playeractions;
 
 import com.gmail.goosius.siegewar.Messaging;
 import com.gmail.goosius.siegewar.SiegeController;
+import com.gmail.goosius.siegewar.SiegeWar;
 import com.gmail.goosius.siegewar.enums.SiegeStatus;
 import com.gmail.goosius.siegewar.enums.SiegeSide;
 import com.gmail.goosius.siegewar.enums.SiegeType;
 import com.gmail.goosius.siegewar.enums.SiegeWarPermissionNodes;
+import com.gmail.goosius.siegewar.events.RemoteSiegeEndRequestEvent;
 import com.gmail.goosius.siegewar.objects.Siege;
 import com.gmail.goosius.siegewar.settings.SiegeWarSettings;
 import com.gmail.goosius.siegewar.TownOccupationController;
 import com.palmergames.bukkit.towny.TownyUniverse;
+import com.palmergames.bukkit.towny.TownyAPI;
 import com.palmergames.bukkit.towny.confirmations.Confirmation;
 import com.palmergames.bukkit.towny.exceptions.TownyException;
 import com.palmergames.bukkit.towny.object.Translatable;
@@ -23,6 +26,20 @@ import org.bukkit.entity.Player;
 public class SurrenderDefence {
 
 	public static void processSurrenderDefenceRequest(Player player, Siege siege) throws TownyException {
+		validateSurrenderRequest(player, siege);
+
+		Confirmation
+			.runOnAccept(() -> {
+				if (siege.isRemoteControlled())
+					SiegeWar.getSiegeWar().getScheduler().run(player, () -> confirmRemoteSurrender(player, siege));
+				else
+					surrenderDefence(siege);
+			})
+			.runOnCancel(() -> Messaging.sendMsg(player, Translatable.of("msg_surrender_action_cancelled")))
+			.sendTo(player);
+	}
+
+	private static void validateSurrenderRequest(Player player, Siege siege) throws TownyException {
 		if (!siege.isSiegeTypeAvailable())
 			throw new TownyException(Translatable.of("msg_err_custom_siege_type_unavailable", siege.getSiegeTypeId()));
 
@@ -34,15 +51,22 @@ public class SurrenderDefence {
 
 		if (siege.getSiegeType() == SiegeType.CONQUEST && TownOccupationController.isTownOccupied(siege.getTown()))
 			throw new TownyException(Translatable.of("msg_err_siege_occupied_towns_cannot_surrender_in_conquest_sieges").forLocale(player));
+	}
 
-		Confirmation
-			.runOnAccept(()-> surrenderDefence(siege))
-			.runOnCancel(()-> Messaging.sendMsg(player, Translatable.of("msg_surrender_action_cancelled")))
-			.sendTo(player);
+	private static void confirmRemoteSurrender(Player player, Siege siege) {
+		try {
+			validateSurrenderRequest(player, siege);
+			var resident = TownyAPI.getInstance().getResident(player);
+			if (resident == null || resident.getTownOrNull() != siege.getTown())
+				throw new TownyException(Translatable.of("msg_err_you_arent_able_to_abandon_or_surrender_this_siege"));
+			RemoteSiegeEndRequestEvent.requestBanner(siege, player, RemoteSiegeEndRequestEvent.Action.DEFENDER_SURRENDER);
+		} catch (TownyException exception) {
+			Messaging.sendErrorMsg(player, exception.getMessage());
+		}
 	}
 
     public static void surrenderDefence(Siege siege) {
-		if (!siege.isSiegeTypeAvailable())
+		if (!siege.isLocalGameplayActive() || !siege.isSiegeTypeAvailable())
 			return;
 
 		//Send global message
@@ -61,7 +85,7 @@ public class SurrenderDefence {
 		}
 	}
 
-	private static Translatable getSurrenderMessage(Siege siege) {
+	public static Translatable getSurrenderMessage(Siege siege) {
 		if (siege.isCustomSiegeType()) {
 			Translatable message = Translatable.of(siege.hasCompletedAllBattleSessions()
 					? "msg_custom_siege_defender_surrender_confirmed" : "msg_custom_siege_defender_surrender",

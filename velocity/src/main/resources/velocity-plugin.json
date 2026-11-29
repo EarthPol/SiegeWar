@@ -1,0 +1,1 @@
+{"id":"siege-routing","name":"Siege Routing","version":"0.1.0-SNAPSHOT","description":"Coordinator-authorized siege inventory transfer routing","authors":["EarthPol"],"main":"com.earthpol.siege.velocity.SiegeVelocityPlugin"}

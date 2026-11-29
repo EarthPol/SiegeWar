@@ -2,6 +2,7 @@ package com.gmail.goosius.siegewar.utils;
 
 import com.gmail.goosius.siegewar.SiegeController;
 import com.gmail.goosius.siegewar.events.SiegeEndEvent;
+import com.gmail.goosius.siegewar.metadata.TownMetaDataController;
 import com.gmail.goosius.siegewar.objects.Siege;
 import org.bukkit.Bukkit;
 
@@ -34,13 +35,27 @@ public class SiegeWarSiegeCompletionUtil {
 		 *
 		 * These 2 variables will not change.
 		 */
-		siege.setAttackerName(siege.getAttackingNationIfPossibleElseTown().getName());
-		siege.setDefenderName(siege.getDefendingNationIfPossibleElseTown().getName());
+		setHistoricalParticipants(siege);
 
 		//Save to db
 		SiegeController.saveSiege(siege);
 
 		//Fire SiegeEnded event
 		Bukkit.getPluginManager().callEvent(new SiegeEndEvent(siege));
+	}
+
+	public static void completeRemoteConquest(Siege siege, boolean announce) {
+		TownMetaDataController.setRemoteConquestImmunities(siege.getTown(),
+				SiegeWarImmunityUtil.siegeImmunityEndTime(siege.getTown(), siege.getEndedAtMillis()),
+				SiegeWarImmunityUtil.revoltImmunityEndTime(siege.getEndedAtMillis()));
+		setHistoricalParticipants(siege);
+		SiegeController.saveSiege(siege);
+		if (announce)
+			Bukkit.getPluginManager().callEvent(new SiegeEndEvent(siege));
+	}
+
+	private static void setHistoricalParticipants(Siege siege) {
+		siege.setAttackerName(siege.getAttackingNationIfPossibleElseTown().getName());
+		siege.setDefenderName(siege.getDefendingNationIfPossibleElseTown().getName());
 	}
 }
