@@ -188,7 +188,7 @@ public class SiegeWarBukkitEventListener implements Listener {
 			return;
 
 		// Stop anyone else teleporting into a town with an active siege.
-		if(SiegeController.hasActiveSiege(destinationTown)) {
+		if(SiegeController.hasLocalGameplayActive(destinationTown)) {
 			Messaging.sendErrorMsg(event.getPlayer(), Translatable.of("msg_err_siege_war_cannot_spawn_into_siegezone_or_besieged_town"));
 			event.setCancelled(true);
 			return;

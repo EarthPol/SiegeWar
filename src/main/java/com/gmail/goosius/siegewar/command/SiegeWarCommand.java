@@ -3,6 +3,8 @@ package com.gmail.goosius.siegewar.command;
 import com.gmail.goosius.siegewar.Messaging;
 import com.gmail.goosius.siegewar.SiegeController;
 import com.gmail.goosius.siegewar.SiegeWar;
+import com.gmail.goosius.siegewar.hud.SiegeHUDManager;
+import com.gmail.goosius.siegewar.objects.Siege;
 import com.gmail.goosius.siegewar.enums.SiegeWarPermissionNodes;
 import com.gmail.goosius.siegewar.metadata.ResidentMetaDataController;
 import com.gmail.goosius.siegewar.objects.BattleSession;
@@ -58,6 +60,13 @@ public class SiegeWarCommand implements CommandExecutor, TabCompleter {
 					return NameUtil.filterByStart(siegewarTownTabCompletes, args[1]);
 				break;
 			case "hud":
+			case "focus":
+				if (args.length == 2) {
+					Set<String> names = new LinkedHashSet<>(SiegeController.getNamesOfActivelySiegedTowns());
+					names.addAll(SiegeHUDManager.remoteTownNames());
+					return NameUtil.filterByStart(new ArrayList<>(names), args[1]);
+				}
+				break;
 			case "spawn":
 				if (args.length == 2)
 					return NameUtil.filterByStart(new ArrayList<>(SiegeController.getNamesOfActivelySiegedTowns()), args[1]);
@@ -125,7 +134,8 @@ public class SiegeWarCommand implements CommandExecutor, TabCompleter {
 
 		//This permission check handles all the perms checks except for nation & town
 		if(!args[0].equalsIgnoreCase("nation") && !args[0].equalsIgnoreCase("town")) {
-			if (!player.hasPermission(SiegeWarPermissionNodes.SIEGEWAR_COMMAND_SIEGEWAR.getNode(args[0]))) {
+			String permission = args[0].equals("focus") ? "hud" : args[0];
+			if (!player.hasPermission(SiegeWarPermissionNodes.SIEGEWAR_COMMAND_SIEGEWAR.getNode(permission))) {
 				Messaging.sendErrorMsg(player, Translatable.of("msg_err_command_disable"));
 				return;
 			}
@@ -219,10 +229,17 @@ public class SiegeWarCommand implements CommandExecutor, TabCompleter {
 				if (town == null) 
 					throw new TownyException(Translatable.of("msg_err_town_not_registered", args[0]));
 
-				if (!SiegeController.getSiegedTowns().contains(town))
+				var remote = SiegeHUDManager.findRemoteSiege(town.getUUID());
+				if (remote != null) {
+					SiegeWar.getSiegeHUDManager().toggleWarHud(player, town, remote);
+					return;
+				}
+
+				Siege siege = SiegeController.getSiege(town);
+				if (siege == null)
 					throw new TownyException(Translatable.of("msg_err_not_being_sieged", town.getName()));
 
-				SiegeWar.getSiegeHUDManager().toggleWarHud(player, SiegeController.getSiege(town));
+				SiegeWar.getSiegeHUDManager().toggleWarHud(player, siege);
 			}
 		} catch (TownyException e) {
 			Messaging.sendErrorMsg(player, e.getMessage(player));

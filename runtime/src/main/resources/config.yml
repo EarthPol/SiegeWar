@@ -1,0 +1,34 @@
+# Enable only on an isolated development server. Real inventory handoffs are a later step.
+development-mode: false
+# EPMCChat remains authoritative on Towny; the worker only forwards authenticated messages.
+chat:
+  enabled: true
+transfers:
+  enabled: false
+  required-state-adapters: []
+checkpoint-interval-seconds: 5
+preparation-grant-hours: 24
+world-size: 2048
+capture-radius: 16
+capture-minimum-height-offset: -0.5
+# Outbound control only. Credentials come from this environment variable, never this file.
+worker:
+  enabled: false
+  id: eu-1
+  region: eu
+  coordinator-url: http://127.0.0.1:8081/
+  token-environment: SIEGE_WORKER_TOKEN
+  poll-millis: 250
+  maximum-artifact-bytes: 536870912
+  maximum-snapshot-blocks: 4000000000
+rules:
+  capture-seconds: 30
+  control-interval-seconds: 10
+  attacker-control-points: 10
+  defender-control-points: 10
+  attacker-death-points: 20
+  defender-death-points: 20
+  reversal-bonus-enabled: true
+  reversal-bonus-factor: 1.0
+  aggregation: NET
+  required-battle-sessions: 12

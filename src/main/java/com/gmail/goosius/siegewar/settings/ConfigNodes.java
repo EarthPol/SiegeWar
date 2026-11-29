@@ -23,6 +23,12 @@ public enum ConfigNodes {
 			"# +------------------------------------------------------+ #",
 			"############################################################",
 			""),
+	WAR_SIEGE_INSTANCED_REQUIRED(
+			"war.siege.instanced_sieges.required",
+			"false",
+			"",
+			"# If true, player banner starts require an instance controller to accept the siege.",
+			"# If the controller is unavailable, reject the start without creating a legacy siege or charging money."),
 	WAR_SIEGE_DYNMAP_ROOT(
 			"war.siege.dynmap","","",""),
 	WAR_SIEGE_DYNMAP_LAYER_NAME(

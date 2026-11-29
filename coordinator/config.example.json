@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "bindHost": "127.0.0.1",
+  "port": 8081,
+  "dataDirectory": "data",
+  "maxArtifactBytes": 67108864,
+  "townyToken": { "env": "SIEGE_TOWNY_TOKEN" },
+  "proxyToken": { "env": "SIEGE_PROXY_TOKEN" },
+  "mainServerName": "towny",
+  "workers": [
+    { "id": "eu-1", "region": "eu", "serverName": "siege-eu", "token": { "env": "SIEGE_WORKER_EU_TOKEN" } }
+  ]
+}

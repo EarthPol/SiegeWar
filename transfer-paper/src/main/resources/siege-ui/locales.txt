@@ -1,0 +1,14 @@
+de-DE
+en-US
+es-AR
+es-ES
+fr-FR
+it-IT
+ja-JP
+pt-BR
+ru-RU
+tl-PH
+tr-TR
+vi-VN
+zh-CN
+zh-TW

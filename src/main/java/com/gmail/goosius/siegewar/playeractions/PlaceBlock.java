@@ -323,7 +323,7 @@ public class PlaceBlock {
 			if(SiegeWarBlockUtil.isSupportBlockUnstable(bannerBlock))
 				bannerBlock.getRelative(BlockFace.DOWN).setType(Material.STONE);
 			//Immediately remove occupation
-			if (camp.getCustomSiegeTypeId() == null)
+			if (!camp.isInstanceTakeover() && camp.getCustomSiegeTypeId() == null)
 				TownOccupationController.removeTownOccupation(nearbyTown);
 		} else {
 			if (residentsNation == null)

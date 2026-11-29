@@ -26,7 +26,7 @@ public class SiegeWarSelfListener implements Listener {
 	@EventHandler(ignoreCancelled = true)
 	public void onBattleSessionPreStart(BattleSessionPreStartEvent event) {
 		if (SiegeWarSettings.cancelBattleSessionWhenNoActiveSieges()
-		&& (SiegeController.getSieges().isEmpty() || SiegeController.getSieges().stream().noneMatch(siege -> siege.getStatus().isActive()))) {
+		&& SiegeController.getSieges().stream().noneMatch(Siege::isLocalGameplayActive)) {
 			event.setCancelled(true);
 			event.setCancellationMsg(Translatable.of("battle_session_cancelled_no_sieges").defaultLocale());
 		}

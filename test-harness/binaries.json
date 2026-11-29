@@ -1,0 +1,16 @@
+[
+  {
+    "url": "https://fill-data.papermc.io/v1/objects/8d2d772fbf77210ede1ea670c262aa7c8f8ef7f31d8e86e14a37c20b4d36fd20/paper-1.21.8-55.jar",
+    "project": "paper",
+    "sha256": "8d2d772fbf77210ede1ea670c262aa7c8f8ef7f31d8e86e14a37c20b4d36fd20",
+    "version": "1.21.8",
+    "build": 55
+  },
+  {
+    "url": "https://fill-data.papermc.io/v1/objects/fb599cbda6a6d01decce5e281f71f51cae7cacffcfafca32a09601f407b0583e/velocity-3.4.0-566.jar",
+    "project": "velocity",
+    "sha256": "fb599cbda6a6d01decce5e281f71f51cae7cacffcfafca32a09601f407b0583e",
+    "version": "3.4.0",
+    "build": 566
+  }
+]

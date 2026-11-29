@@ -66,7 +66,7 @@ public class SiegeWarBannerControlUtil {
 	}
 
 	public static void evaluateBannerControl(Siege siege) {
-		if (!siege.isSiegeTypeAvailable())
+		if (!siege.isLocalGameplayActive() || !siege.isSiegeTypeAvailable())
 			return;
 		try {
 			if(siege.getStatus() == SiegeStatus.IN_PROGRESS) {

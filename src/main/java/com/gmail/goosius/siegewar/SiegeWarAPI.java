@@ -67,7 +67,7 @@ public class SiegeWarAPI {
 		SiegeController.prepareSiegeCamp(camp);
 		SiegeController.validatePreparedSiegeCamp(camp);
 		SiegeController.startSiegeCampProcess(camp);
-		if (camp.getSiegeType() == SiegeType.REVOLT && camp.getCustomSiegeTypeId() == null)
+		if (!camp.isInstanceTakeover() && camp.getSiegeType() == SiegeType.REVOLT && camp.getCustomSiegeTypeId() == null)
 			TownOccupationController.removeTownOccupation(camp.getTargetTown());
 	}
 
@@ -93,13 +93,17 @@ public class SiegeWarAPI {
 	public static void completeSiege(@NotNull Siege siege, @NotNull SiegeSide winner,
 			@Nullable NamespacedKey victoryId, @Nullable Translatable victoryName) throws TownyException {
 		Objects.requireNonNull(siege, "siege");
-		if (SiegeController.getSiege(siege.getTown()) != siege || siege.getStatus() == null || !isActive(siege))
+		if (SiegeController.getSiege(siege.getTown()) != siege || siege.getStatus() == null || !siege.getStatus().isActive())
 			throw new IllegalArgumentException("Siege completion requires a loaded, active siege");
 		Objects.requireNonNull(winner, "winner");
 		if (!siege.isSiegeTypeAvailable())
 			throw new TownyException(Translatable.of("msg_err_custom_siege_type_unavailable", siege.getSiegeTypeId()));
 		if ((victoryId == null) != (victoryName == null))
 			throw new IllegalArgumentException("Custom victory ID and name must be supplied together");
+		if (siege.isRemoteControlled()) {
+			SiegeController.requestRemoteCompletion(siege, winner, victoryId, victoryName);
+			return;
+		}
 		SiegeController.completeSiege(siege, winner, victoryId, victoryName);
 	}
 
@@ -114,8 +118,8 @@ public class SiegeWarAPI {
 
 	public static void setBattleSessionsRequired(@NotNull Siege siege, @Nullable Integer sessions) {
 		Objects.requireNonNull(siege, "siege");
-		if (SiegeController.getSiege(siege.getTown()) != siege || siege.getStatus() == null || !isActive(siege))
-			throw new IllegalArgumentException("Session requirements require a loaded, active siege");
+		if (SiegeController.getSiege(siege.getTown()) != siege || siege.getStatus() == null || !siege.isLocalGameplayActive())
+			throw new IllegalArgumentException("Session requirements require a loaded, active local siege");
 		if (!Objects.equals(siege.getBattleSessionsRequiredOverride(), sessions)) {
 			siege.setBattleSessionsRequired(sessions);
 			SiegeMetaDataController.setBattleSessionsRequired(siege.getTown(), sessions);

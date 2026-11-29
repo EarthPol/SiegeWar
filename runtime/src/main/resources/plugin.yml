@@ -1,0 +1,58 @@
+name: SiegeRuntime
+version: '${project.version}'
+main: com.earthpol.siege.runtime.paper.SiegeRuntimePlugin
+api-version: '1.21.8'
+folia-supported: true
+description: Persistent standalone siege instances and local battle simulation.
+commands:
+  chat:
+    aliases: [channel, ch]
+    description: Select and manage your EPMCChat channels.
+  g:
+    aliases: [general]
+    description: General chat across Towny and siege servers.
+  tc:
+    aliases: [townchat]
+    description: Your town's EPMCChat channel.
+  nc:
+    aliases: [nationchat]
+    description: Your nation's EPMCChat channel.
+  lc:
+    aliases: [local]
+    description: EPMCChat local channel.
+  ally:
+    aliases: [alliance, alliancechat]
+    description: Your alliance's EPMCChat channel.
+  trade:
+    aliases: [tr]
+    description: EPMCChat trade channel.
+  moderator:
+    aliases: [mod, modchat, moderatorchat, mchat]
+    description: EPMCChat moderator channel.
+  admin:
+    aliases: [adminchat]
+    description: EPMCChat administrator channel.
+  chatprefs:
+    description: EPMCChat mention and Discord preferences.
+  chatignore:
+    aliases: [ignore]
+    description: Manage EPMCChat ignored players.
+  town:
+    aliases: [t]
+    description: Read-only town information and claim map for this siege.
+  nation:
+    aliases: [n, nat]
+    description: Read-only nation membership and alliances for this siege.
+  resident:
+    aliases: [res, p, player]
+    description: Read-only resident identity and ranks for this siege.
+  plot:
+    description: Read-only claim permissions for this siege.
+  siegeinstance:
+    aliases: [sr]
+    description: Manage and enter local siege instances.
+    usage: /<command> help
+permissions:
+  siegeruntime.admin:
+    description: Create instances, issue development grants, and run battles.
+    default: op

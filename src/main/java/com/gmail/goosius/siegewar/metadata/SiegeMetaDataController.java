@@ -13,6 +13,7 @@ import com.google.gson.reflect.TypeToken;
 
 import com.gmail.goosius.siegewar.SiegeWar;
 import com.gmail.goosius.siegewar.enums.SiegeSide;
+import com.gmail.goosius.siegewar.objects.Siege;
 import com.palmergames.bukkit.towny.object.Town;
 import com.palmergames.bukkit.towny.object.Translatable;
 import com.palmergames.bukkit.towny.object.metadata.BooleanDataField;
@@ -64,6 +65,8 @@ public class SiegeMetaDataController {
 	private static final IntegerDataField battleSessionsRequired = new IntegerDataField("siegewar_battleSessionsRequired", 0);
 	private static final StringDataField customVictoryId = new StringDataField("siegewar_customVictoryId", "");
 	private static final StringDataField customVictoryName = new StringDataField("siegewar_customVictoryName", "");
+	private static final BooleanDataField remoteControlled = new BooleanDataField("siegewar_remoteControlled", false);
+	private static final StringDataField remoteOutcomeId = new StringDataField("siegewar_remoteOutcomeId", "");
 	private static final Gson gson = new Gson();
 	
 	public SiegeMetaDataController(SiegeWar plugin) {
@@ -84,6 +87,57 @@ public class SiegeMetaDataController {
 			MetaDataUtil.setBoolean(town, bdf, bool, true);
 		else
 			town.addMetaData(new BooleanDataField("siegewar_hasSiege", bool));
+	}
+
+	public static boolean isRemoteControlled(Town town) {
+		return town.hasMeta(remoteControlled.getKey()) && MetaDataUtil.getBoolean(town, remoteControlled);
+	}
+
+	@Nullable
+	public static UUID getRemoteOutcomeId(Town town) {
+		if (!town.hasMeta(remoteOutcomeId.getKey()))
+			return null;
+		return UUID.fromString(MetaDataUtil.getString(town, remoteOutcomeId));
+	}
+
+	/**
+	 * Write the remote-owned native record as one Towny save, with any immunity values
+	 * already staged in the town. Towny queues a snapshot of the metadata when saving.
+	 */
+	public static void saveRemoteConquest(Siege siege) {
+		Town town = siege.getTown();
+		var flag = siege.getFlagLocation();
+		MetaDataUtil.setBoolean(town, hasSiege, true, false);
+		MetaDataUtil.setBoolean(town, remoteControlled, true, false);
+		MetaDataUtil.setString(town, siegeUUID, siege.getUUID().toString(), false);
+		MetaDataUtil.setDouble(town, siegeStartedAtMillis, siege.getStartedAtMillis(), false);
+		MetaDataUtil.setDouble(town, siegeEndedAtMillis, siege.getEndedAtMillis(), false);
+		MetaDataUtil.setString(town, siegeTownUUID, town.getUUID().toString(), false);
+		MetaDataUtil.setString(town, siegeAttackerUUID, siege.getAttacker().getUUID().toString(), false);
+		MetaDataUtil.setString(town, siegeDefenderUUID, siege.getDefender().getUUID().toString(), false);
+		MetaDataUtil.setString(town, siegeAttackerName, siege.getAttackerName(), false);
+		MetaDataUtil.setString(town, siegeDefenderName, siege.getDefenderName(), false);
+		MetaDataUtil.setString(town, siegeFlagLocation,
+				flag.getWorld().getName() + "!" + flag.getX() + "!" + flag.getY() + "!" + flag.getZ(), false);
+		MetaDataUtil.setString(town, siegeType, siege.getSiegeType().toString(), false);
+		setCustomSiegeTypeId(town, siege.getCustomSiegeTypeId());
+		setCustomVictory(town, siege.getCustomVictoryId(), siege.getCustomVictoryName());
+		MetaDataUtil.setString(town, siegeStatus, siege.getStatus().toString(), false);
+		MetaDataUtil.setInt(town, siegeBalance, siege.getSiegeBalance(), false);
+		MetaDataUtil.setInt(town, attackerBattlePoints, siege.getAttackerBattlePoints(), false);
+		MetaDataUtil.setInt(town, defenderBattlePoints, siege.getDefenderBattlePoints(), false);
+		MetaDataUtil.setInt(town, numBattleSessionsCompleted, siege.getNumBattleSessionsCompleted(), false);
+		setBattleSessionsRequired(town, siege.getBattleSessionsRequiredOverride());
+		MetaDataUtil.setDouble(town, siegeWarChestAmount, siege.getWarChestAmount(), false);
+		MetaDataUtil.setBoolean(town, townPlundered, siege.isTownPlundered(), false);
+		MetaDataUtil.setBoolean(town, townInvaded, siege.isTownInvaded(), false);
+		setCustomData(town, siege.getCustomData());
+		setPlayerSideOverrides(town, siege.isPlayerSideOverridesEnabled(), siege.getPlayerSideOverrides());
+		if (siege.getRemoteOutcomeId() != null)
+			MetaDataUtil.setString(town, remoteOutcomeId, siege.getRemoteOutcomeId().toString(), false);
+		else if (town.hasMeta(remoteOutcomeId.getKey()))
+			town.removeMetaData(remoteOutcomeId, false);
+		town.save();
 	}
 
 	@Nullable
@@ -389,6 +443,8 @@ public class SiegeMetaDataController {
 	}
 
 	public static void removeSiegeMeta (Town town) {
+		town.removeMetaData(remoteControlled, false);
+		town.removeMetaData(remoteOutcomeId, false);
 		if (town.hasMeta(battleSessionsRequired.getKey()))
 			town.removeMetaData(battleSessionsRequired);
 		if (town.hasMeta(customVictoryId.getKey()))
@@ -518,9 +574,9 @@ public class SiegeMetaDataController {
 			MetaDataUtil.setString(town, customVictoryName, displayName, false);
 		} else {
 			if (town.hasMeta(customVictoryId.getKey()))
-				town.removeMetaData(customVictoryId);
+				town.removeMetaData(customVictoryId, false);
 			if (town.hasMeta(customVictoryName.getKey()))
-				town.removeMetaData(customVictoryName);
+				town.removeMetaData(customVictoryName, false);
 		}
 	}
 
@@ -528,7 +584,7 @@ public class SiegeMetaDataController {
 		if (id != null)
 			MetaDataUtil.setString(town, customSiegeTypeId, id.toString(), false);
 		else if (town.hasMeta(customSiegeTypeId.getKey()))
-			town.removeMetaData(customSiegeTypeId);
+			town.removeMetaData(customSiegeTypeId, false);
 	}
 
 	public static Map<String, String> getCustomData(Town town) {

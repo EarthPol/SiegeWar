@@ -1,0 +1,17 @@
+# Velocity siege routing
+
+Install `target/siege-velocity-0.1.0-SNAPSHOT.jar` on Velocity 3.4 or later, using Java 21 or newer. Build it with the platform reactor so the current shared custody protocol is bundled. This plugin sends no item data through player or proxy plugin channels.
+
+The first start creates `plugins/siege-routing/config.json` with routing disabled. Set `enabled: true`, the coordinator URL, `tokenEnvironment` (default `SIEGE_PROXY_TOKEN`), `mainServerName` and `workerServerNames`. Supply the proxy's distinct coordinator credential through that environment variable. The coordinator's optional `proxyToken` must reference the same secret. Never use the Towny or worker credential on the proxy. Keep HTTP transport inside a private encrypted network or use HTTPS.
+
+Backend names must match both `velocity.toml` and the coordinator's `mainServerName` / each worker's `serverName` (defaults `towny` / the worker ID such as `eu-1`). All allowed backends must be registered before this plugin initializes. Routing enabled with invalid configuration blocks new player connections until corrected and restarted.
+
+Use Velocity `online-mode = true`, modern player forwarding, and the same private forwarding secret on each Paper backend. The plugin checks online mode; modern forwarding and backend firewall restrictions must be configured by the administrator. Players must reach these Paper servers through this proxy. See the official [forwarding guide](https://docs.papermc.io/velocity/player-information-forwarding/) and [backend security guide](https://docs.papermc.io/velocity/security/).
+
+Every initial connection and server switch requests a fresh authenticated coordinator route on an I/O executor. Routes are bound to the player's UUID, transfer identity, ownership epoch and worker assignment, expire after 15 seconds, and may target only configured servers. A lower ownership epoch or conflicting identity at an observed epoch is rejected. Polling discovers ready transfers and moves players automatically; the server-switch event rechecks the route immediately before connecting. No player command, forced host, fallback order or backend message grants routing authority.
+
+An escrowed transfer may route the player to its destination while that backend keeps them frozen. The backend must independently load its durable custody journal, stage the exact inventory, obtain ownership commit and activate it before gameplay. The proxy route is not an inventory receipt. A transfer that is still freezing or needs reconciliation does not authorize a new connection. Reconnects use the same authoritative route and cannot choose a second inventory owner.
+
+If the coordinator is unavailable, new connections and switches fail closed; existing connections remain in place, including authorized battles. A failed worker connection keeps the transfer pending rather than falling back to Towny. Retrying the same destination is rate limited to once per five seconds per online player. Returning players retain their normal source return location; death return is resolved by the Towny backend's current respawn location. The backend transfer plugin owns those location and inventory decisions.
+
+Focused unit tests cover player/backend binding, expiration, escrow routing, denied recovery states and delayed-route replay. They do not replace a live Velocity/Paper transfer, death and restart test with the configured network and other installed plugins.

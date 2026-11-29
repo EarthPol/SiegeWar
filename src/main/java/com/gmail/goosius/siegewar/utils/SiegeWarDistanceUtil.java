@@ -86,7 +86,7 @@ public class SiegeWarDistanceUtil {
 	 */
 	public static boolean isLocationInActiveSiegeZone(Location location) {
 		for(Siege siege: SiegeController.getSieges()) {
-			if(siege.getStatus().isActive()
+			if(siege.isLocalGameplayActive()
 				&& SiegeWarDistanceUtil.isInSiegeZone(location, siege)) {
 				return true;
 			}
@@ -121,7 +121,7 @@ public class SiegeWarDistanceUtil {
 		//There is a good chance the townblock will belong to the under-siege town and be in the siegezone
 		//Check this quickly before going through the full list of sieges
 		Siege siege = SiegeController.getSiege(townBlock.getTownOrNull());
-		if(siege != null && siege.getStatus().isActive() && isInSiegeZone(locationOfTownBlock, siege)) {
+		if(siege != null && siege.isLocalGameplayActive() && isInSiegeZone(locationOfTownBlock, siege)) {
 			//Townblock is in an under siege town, and in the siegezone
 			return true;
 		} else {

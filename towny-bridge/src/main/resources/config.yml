@@ -1,0 +1,56 @@
+coordinator-url: http://127.0.0.1:8081
+chat:
+  enabled: true
+transfers:
+  enabled: false
+  required-state-adapters: []
+coordinator-token-environment: SIEGE_TOWNY_TOKEN
+poll-seconds: 5
+# New ordinary SiegeWar conquest banners use the configured worker and a frozen per-siege schedule.
+automation:
+  enabled: false
+  region: canvas-dev
+  sessions:
+    count: 12
+    duration-minutes: 45
+    intermission-minutes: 90
+  invitations:
+    radius-blocks: 200
+    cooldown-seconds: 60
+required-policies: []
+required-side-providers: []
+# Custom occupation or other political modes must register their required provider.
+political-provider: siegebridge:outcome-only
+war-chest-minor: 0
+immunity-millis: 86400000
+preparation-grant-millis: 172800000
+# Main-captured military permission evidence; worker rosters also require current affiliation/ranks and preparation access.
+role-evidence-millis: 172800000
+occupied-town-participation-disabled: true
+# Original SiegeWar defaults; a running legacy SiegeWar plugin supplies its configured values instead.
+pvp_protection_overrides:
+  stop_towny_plot_protection: true
+  stop_towny_friendly_fire_protection: false
+banner_control:
+  capturing_message_color: yellow
+capture-radius: 16
+capture-minimum-height-offset: -0.5
+world-size: 2048
+require-wilderness-capture: true
+snapshot:
+  area-size: 2048
+  # Legacy API argument retained; fixed area-size does not add extra playable surroundings.
+  surround-blocks: 32
+  maximum-blocks: 4000000000
+  maximum-bytes: 536870912
+rules:
+  capture-seconds: 60
+  control-interval-seconds: 5
+  attacker-control-points: 10
+  defender-control-points: 10
+  attacker-death-points: 100
+  defender-death-points: 100
+  reversal-bonus-enabled: true
+  reversal-bonus-factor: 2
+  aggregation: NET
+  required-battle-sessions: 12

@@ -105,7 +105,7 @@ public class SiegeWarBattleSessionUtil {
 	}
 
 	public static void endBattleSessionForSiege(Siege siege) {
-		if (!siege.isSiegeTypeAvailable())
+		if (!siege.isLocalGameplayActive() || !siege.isSiegeTypeAvailable())
 			return;
 		try {
 			if (siege.getStatus() == SiegeStatus.IN_PROGRESS) {

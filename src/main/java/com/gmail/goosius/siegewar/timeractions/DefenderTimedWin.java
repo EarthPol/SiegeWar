@@ -15,6 +15,12 @@ import com.palmergames.bukkit.towny.object.Translatable;
 public class DefenderTimedWin {
 
     public static void defenderTimedWin(Siege siege) {
+        Messaging.sendGlobalMessage(prepareTimedWin(siege));
+        DefenderWin.defenderWin(siege);
+    }
+
+    /** Select the native result and announcement without performing completion or payout. */
+    public static Translatable prepareTimedWin(Siege siege) {
         if(Math.abs(siege.getSiegeBalance()) >= SiegeWarSettings.getTimedVictoryTypesCrushingVictoryThreshold()) {
             siege.setStatus(SiegeStatus.DEFENDER_CRUSHING_WIN);
         } else if(Math.abs(siege.getSiegeBalance()) >= SiegeWarSettings.getTimedVictoryTypesDecisiveVictoryThreshold()) {
@@ -22,8 +28,7 @@ public class DefenderTimedWin {
         } else {
             siege.setStatus(SiegeStatus.DEFENDER_CLOSE_WIN);
         }
-        Messaging.sendGlobalMessage(getStandardTimedDefenderWinMessage(siege));
-        DefenderWin.defenderWin(siege);
+        return getStandardTimedDefenderWinMessage(siege);
     }
 
     private static Translatable getStandardTimedDefenderWinMessage(Siege siege) {

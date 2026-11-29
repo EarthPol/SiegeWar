@@ -1,0 +1,6 @@
+name: SiegeLocalFixture
+main: com.earthpol.siege.fixture.PaperFixture
+version: 0.1.0-SNAPSHOT
+api-version: '1.21'
+folia-supported: true
+softdepend: [Towny, SiegeTownyBridge, SiegeRuntime]

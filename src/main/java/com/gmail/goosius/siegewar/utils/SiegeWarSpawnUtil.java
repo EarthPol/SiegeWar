@@ -52,6 +52,8 @@ public class SiegeWarSpawnUtil {
         if(siege == null) {
             throw new TownyException(Translatable.of("msg_err_not_being_sieged", besiegedTown.getName()));
         }
+        if (siege.isRemoteControlled())
+            throw new TownyException(Translatable.literal("Use the siege invitation to enter this instance."));
         if(!siege.getStatus().isActive()) {
             throw new TownyException(Translatable.of("msg_err_cannot_spawn_siege_not_active"));
         }

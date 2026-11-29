@@ -31,7 +31,7 @@ public class SiegeWarBlockProtectionUtil {
             return false;
 
         Siege siege = SiegeController.getSiege(town);
-        if(siege != null && siege.getStatus().isActive()) {
+        if(siege != null && siege.isLocalGameplayActive()) {
             return SiegeWarDistanceUtil.areLocationsCloseHorizontally(locationInTown, siege.getFlagLocation(), SiegeWarSettings.getBesiegedTownTrapWarfareMitigationRadius());
         } else {
             return false;

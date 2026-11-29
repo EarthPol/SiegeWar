@@ -119,6 +119,13 @@ msg_err_town_not_registered: '&cTown %s is not registered.'
 #Scoreboard
 hud_title: '&6&l%s Siege'
 hud_siege_status: 'Siege Status: '
+hud_remote_provisioning: 'Preparing battlefield'
+hud_remote_preparation: 'Preparation'
+hud_remote_intermission: 'Intermission'
+hud_remote_attacker_win: 'Attacker Victory'
+hud_remote_defender_win: 'Defender Victory'
+hud_remote_finished: 'Finished'
+hud_remote_canceled: 'Canceled'
 hud_attackers: 'ATK: '
 hud_defenders: 'DEF: '
 hud_banner_control: "Banner Control: "
