@@ -23,6 +23,7 @@ class OrderedJournalIoTest {
             assertEquals(3,third.toCompletableFuture().get(2,TimeUnit.SECONDS));assertEquals(List.of(1,2,3),executed);
             assertTrue(io.idle());
         }finally{release.countDown();}
+        writer.get().join(2_000);
         assertFalse(writer.get().isAlive());
     }
     @Test void failedWriteDoesNotRunMutationContinuationAndLaterWritesContinue()throws Exception {
