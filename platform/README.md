@@ -4,13 +4,14 @@ The Towny bridge, coordinator, persistent runtime and Velocity router implement 
 
 ## Build
 
-Use JDK 21 or newer (JDK 25 for the Canvas Development build). From the SiegeWar repository root, install the API from the matching EPMCChat checkout and the root SiegeWar artifact before building the platform reactor. Adjust the EPMCChat path if the checkouts are not siblings.
+Use JDK 21 or newer to build. Canvas Development runs on JDK 25. In the repository root, install the native SiegeWar artifact before building the platform reactor. Maven resolves the released EPMCChat API from the EarthPol releases repository.
 
 ```powershell
-mvn -f ../EPMCChat/pom.xml -pl :epmcchat-api -am -DskipTests install
-mvn -DskipTests install
-mvn -f platform/pom.xml package
+mvn install
+mvn -f platform/pom.xml verify
 ```
+
+The GitHub Actions Compile workflow runs both builds and uploads `SiegeWar-Platform` with the native plugin, all platform module JARs, the storage startup agent, and a `SHA256SUMS` manifest. The `SiegeWar` artifact contains the native plugin by itself.
 
 | Artifact | Runs on |
 | --- | --- |

@@ -20,10 +20,35 @@ jobs:
                   java-version: ${{ matrix.java }}
                   java-package: jdk
                   cache: 'maven'
-            - name: Compile with Maven
-              run: mvn package
-            - name: Upload Artifact
+            - name: Build and install native SiegeWar
+              run: mvn --batch-mode --no-transfer-progress install
+            - name: Build and verify the multi-server platform
+              run: mvn --batch-mode --no-transfer-progress -f platform/pom.xml verify
+            - name: Upload the native plugin
               uses: actions/upload-artifact@v4
               with:
                   name: SiegeWar
                   path: target/SiegeWar-*.jar
+                  if-no-files-found: error
+            - name: Stage the platform bundle
+              run: |
+                  bundle="$RUNNER_TEMP/siegewar-platform"
+                  mkdir -p "$bundle"
+                  compgen -G 'storage-provider/target/siege-storage-provider-*-agent.jar' >/dev/null
+                  cp -- target/SiegeWar-*.jar \
+                      shared/target/siege-shared-*.jar \
+                      transfer-paper/target/siege-transfer-paper-*.jar \
+                      storage-provider/target/siege-storage-provider-*.jar \
+                      runtime/target/siege-runtime-*.jar \
+                      coordinator/target/siege-coordinator-*.jar \
+                      towny-bridge/target/siege-towny-bridge-*.jar \
+                      velocity/target/siege-velocity-*.jar \
+                      "$bundle/"
+                  cd "$bundle"
+                  sha256sum -- *.jar > SHA256SUMS
+            - name: Upload the platform bundle
+              uses: actions/upload-artifact@v4
+              with:
+                  name: SiegeWar-Platform
+                  path: ${{ runner.temp }}/siegewar-platform/
+                  if-no-files-found: error

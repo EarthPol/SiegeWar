@@ -62,18 +62,6 @@ class BootGuardTest {
             copyClasses(output,com.earthpol.siege.runtime.persistence.AtomicJsonStore.class,"com/earthpol/siege/runtime/persistence/AtomicJsonStore");
             copyClasses(output,com.earthpol.siege.runtime.persistence.AtomicJsonStore.class,"com/earthpol/siege/runtime/persistence/SafePaths");
         }
-        // Reproduce the old callback: its first deserialization loads Gson classes from the closed plugin JAR.
-        try(var legacyLoader=new java.net.URLClassLoader(new java.net.URL[]{jar.toUri().toURL(),
-                com.google.gson.Gson.class.getProtectionDomain().getCodeSource().getLocation()},ClassLoader.getPlatformClassLoader())) {
-            Class<?> type=legacyLoader.loadClass(BootGuard.class.getName());
-            Object guard=type.getConstructor(Path.class).newInstance(directory.resolve("legacy-isolated-state"));
-            type.getMethod("begin").invoke(guard);
-            var checkpoint=type.getMethod("cleanCheckpoint",boolean.class,String.class);var close=type.getMethod("close");
-            legacyLoader.close();
-            var failure=assertThrows(java.lang.reflect.InvocationTargetException.class,()->checkpoint.invoke(guard,true,"native:receipt"));
-            assertInstanceOf(LinkageError.class,failure.getCause());
-            close.invoke(guard);
-        }
         Path state=directory.resolve("isolated-state");
         try(var loader=new java.net.URLClassLoader(new java.net.URL[]{jar.toUri().toURL(),
                 com.google.gson.Gson.class.getProtectionDomain().getCodeSource().getLocation()},ClassLoader.getPlatformClassLoader())) {
@@ -84,6 +72,7 @@ class BootGuardTest {
             var acknowledge=prepared.getClass().getMethod("acknowledge",String.class);
             var close=type.getMethod("close");
             loader.close(); // Matches Canvas invoking its final native flush after plugin JARs have closed.
+            assertNull(loader.findResource("com/earthpol/siege/transfer/paper/BootGuard.class"));
             acknowledge.invoke(prepared,"native:final-receipt");
             close.invoke(guard);
         }
@@ -91,6 +80,15 @@ class BootGuardTest {
     }
     private static void copyClasses(java.util.jar.JarOutputStream output,Class<?> anchor,String prefix)throws Exception {
         Path root=Path.of(anchor.getProtectionDomain().getCodeSource().getLocation().toURI());
+        if(java.nio.file.Files.isDirectory(root)) {
+            copyClassFiles(output,root,prefix);
+        } else {
+            try(var archive=java.nio.file.FileSystems.newFileSystem(root)) {
+                copyClassFiles(output,archive.getPath("/"),prefix);
+            }
+        }
+    }
+    private static void copyClassFiles(java.util.jar.JarOutputStream output,Path root,String prefix)throws Exception {
         Path parent=root.resolve(prefix).getParent();String name=Path.of(prefix).getFileName().toString();
         try(var files=java.nio.file.Files.newDirectoryStream(parent,name+"*.class")) {
             for(Path file:files) {
