@@ -53,6 +53,41 @@ class RoutePolicyTest {
         assertFalse(policy.decide(player, initial(player, now + 15_000), now).allowed());
     }
 
+    @Test void aCompletedTownyReturnAllowsAnExplicitLobbyVisit() {
+        var home = new Custody.Route(player, "towny", transfer, 3, 0,
+                Custody.Phase.COMPLETE, true, now + 15_000, "");
+        var decision = policy.decide(player, home, now);
+        assertTrue(policy.mayVisitLobby(decision, "towny", "lobby"));
+        assertTrue(policy.mayRemainInLobby(decision, "lobby"));
+        assertFalse(policy.mayVisitLobby(decision, null, "lobby"));
+        assertFalse(policy.mayVisitLobby(decision, "eu-1", "lobby"));
+        assertFalse(policy.mayVisitLobby(decision, "towny", "eu-1"));
+        assertFalse(policy.mayVisitLobby(decision, "towny", "other"));
+        var managedLobby = new RoutePolicy("towny", Set.of("towny", "lobby"));
+        assertFalse(managedLobby.mayRemainInLobby(managedLobby.decide(player, home, now), "lobby"));
+    }
+
+    @Test void onlySettledTownyCustodyAllowsThePollToLeaveAPlayerInLobby() {
+        var home = new Custody.Route(player, "towny", transfer, 3, 0,
+                Custody.Phase.COMPLETE, true, now + 15_000, "");
+        assertTrue(policy.mayRemainInLobby(policy.decide(player, home, now), "lobby"));
+        var entry = new Custody.Route(player, "towny", UUID.randomUUID(), 3, 0,
+                Custody.Phase.REQUESTED, true, now + 15_000, "");
+        assertFalse(policy.mayRemainInLobby(policy.decide(player, entry, now), "lobby"));
+        var delayed = policy.decide(player, home, now);
+        assertTrue(delayed.allowed());
+        assertFalse(policy.mayVisitLobby(delayed, "towny", "lobby"));
+        assertFalse(policy.mayRemainInLobby(delayed, "lobby"));
+        assertFalse(policy.mayRemainInLobby(policy.decide(player, route(entry.transferId(), 4,
+                Custody.Phase.COMPLETE, true), now), "lobby"));
+        var returned = new Custody.Route(player, "towny", UUID.randomUUID(), 5, 0,
+                Custody.Phase.COMPLETE, true, now + 15_000, "");
+        assertTrue(policy.mayRemainInLobby(policy.decide(player, returned, now), "lobby"));
+        var unavailable = new Custody.Route(player, "towny", returned.transferId(), 5, 0,
+                Custody.Phase.COMPLETE, false, now + 15_000, "Backend held");
+        assertFalse(policy.mayRemainInLobby(policy.decide(player, unavailable, now), "lobby"));
+    }
+
     @Test void escrowAuthorizesAFrozenDestinationBeforeOwnershipCommit() {
         RoutePolicy.Decision escrow = policy.decide(player, route(transfer, 1, Custody.Phase.ESCROWED, true), now);
         assertTrue(escrow.allowed());

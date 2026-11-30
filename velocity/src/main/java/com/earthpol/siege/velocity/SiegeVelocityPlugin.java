@@ -107,15 +107,16 @@ public final class SiegeVelocityPlugin {
         if (!event.getResult().isAllowed()) { continuation.resume(); return; }
         dispatch(event.getPlayer(), continuation, () -> {
             RoutePolicy.Decision decision = query(event.getPlayer().getUniqueId());
+            RegisteredServer requested = event.getResult().getServer().orElse(event.getOriginalServer());
             if (decision.allowed() && !decision.managed()) {
-                RegisteredServer requested = event.getResult().getServer().orElse(event.getOriginalServer());
                 if (!policy.allowsUnmanagedDestination(requested.getServerInfo().getName()))
                     event.setResult(ServerPreConnectEvent.ServerResult.denied());
                 return;
             }
+            String previous = event.getPreviousServer() == null ? null : event.getPreviousServer().getServerInfo().getName();
+            if (policy.mayVisitLobby(decision, previous, requested.getServerInfo().getName())) return;
             RegisteredServer target = target(decision);
-            if (target == null || event.getPreviousServer() != null
-                    && event.getPreviousServer().getServerInfo().getName().equals(decision.serverName())) {
+            if (target == null || previous != null && previous.equals(decision.serverName())) {
                 event.setResult(ServerPreConnectEvent.ServerResult.denied());
                 if (event.getPreviousServer() == null)
                     event.getPlayer().disconnect(message("Your inventory transfer is waiting for recovery. Please reconnect shortly."));
@@ -175,10 +176,14 @@ public final class SiegeVelocityPlugin {
         Custody.Routes routes = Protocol.read(response, Custody.Routes.class);
         for (Custody.Route route : routes.routes()) {
             Player player = server.getPlayer(route.playerId()).orElse(null);
-            if (player == null || !player.isActive() || player.getCurrentServer().isEmpty()) continue;
+            if (player == null || !player.isActive()) continue;
+            var current = player.getCurrentServer().orElse(null);
+            if (current == null) continue;
             RoutePolicy.Decision decision = policy.decide(player.getUniqueId(), route, System.currentTimeMillis());
+            String currentServer = current.getServerInfo().getName();
             RegisteredServer destination = target(decision);
-            if (destination == null || player.getCurrentServer().get().getServerInfo().getName().equals(decision.serverName())) continue;
+            if (destination == null || currentServer.equals(decision.serverName())
+                    || policy.mayRemainInLobby(decision, currentServer)) continue;
             long now = System.currentTimeMillis();
             if (backoff.delayed(route,now) || !connecting.add(player.getUniqueId())) continue;
             var attempt=backoff.started(route,now);
