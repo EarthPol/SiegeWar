@@ -56,12 +56,31 @@ async function happy(){
     const alice=await enter('SiegeAlice');assert.deepEqual(carried(alice),carried(evidence.beforeAlice));assert.equal(alice.level,evidence.beforeAlice.level);assert.equal(alice.exp,evidence.beforeAlice.exp);assert(alice.ender.every(item=>item.type==='AIR'));checked('Nested NBT, enchanted damaged gear, armor/offhand and XP entered real worker');
     const copiedChest=await fixture('worker','chestState','SiegeAlice');assert(copiedChest.every(item=>item.type==='AIR'));checked('Copied snapshot storage was emptied before real inventory admission');
     const bob=await enter('SiegeBob');assert.deepEqual(carried(bob),carried(evidence.beforeBob));
+    // chestState may move Alice to the fixture chest at Y=66. Observe from Bob's level,
+    // far enough away to keep the items on the ground until they have been counted.
+    await fixture('worker','teleport','SiegeAlice',{world:bob.world,x:bob.x+6,y:bob.y,z:bob.z});
+    const expectedDrops=carried(bob);
+    const expectedIds=new Set(expectedDrops.map(item=>item.id));
+    const bobDrops=async()=> (await fixture('worker','drops','SiegeAlice')).filter(drop=>expectedIds.has(drop.item.id));
     await fixture('worker','kill','SiegeBob');
     await post(28085,'/respawn',{player:'SiegeBob'});
     const deadReturn=await active('main','SiegeBob');assert.equal(carried(deadReturn).length,0);assert(deadReturn.x>=5&&deadReturn.x<=11&&deadReturn.y>=64&&deadReturn.y<68&&deadReturn.z>=5&&deadReturn.z<=11);assert.equal(deadReturn.ender[0].id,'SiegeBob-ender-main-only');checked('Death carried losses and normal main bed respawn',{x:deadReturn.x,y:deadReturn.y,z:deadReturn.z});
-    const drops=await fixture('worker','drops','SiegeAlice');assert(drops.some(drop=>drop.item.id==='SiegeBob-sword'));
-    for(const drop of drops){await fixture('worker','teleport','SiegeAlice',{world:alice.world,x:drop.x,y:drop.y,z:drop.z});await sleep(300);}
-    const looted=await until('Alice picked up imported Bob death loot',async()=>{const state=await fixture('worker','inspect','SiegeAlice');return state.inventory.some(item=>item.id==='SiegeBob-sword')&&state.inventory.some(item=>item.id==='SiegeBob-supplies')?state:false;});
+    const drops=await until('Bob death drops are visible from the worker death site',async()=>{
+        const observed=await bobDrops();return observed.length>=expectedDrops.length?observed:false;
+    });
+    assert.deepEqual(carried({inventory:drops.map(drop=>drop.item)}),expectedDrops);
+    assert.equal(new Set(drops.map(drop=>drop.uuid)).size,expectedDrops.length);
+    for(const drop of drops){
+        await fixture('worker','teleport','SiegeAlice',{world:alice.world,x:drop.x,y:drop.y,z:drop.z});
+        await fixture('worker','pickup','SiegeAlice');
+        await sleep(300);
+    }
+    const looted=await until('Alice picked up imported Bob death loot',async()=>{
+        const state=await fixture('worker','inspect','SiegeAlice');
+        return state.inventory.filter(item=>expectedIds.has(item.id)).length>=expectedDrops.length?state:false;
+    });
+    assert.deepEqual(carried({inventory:looted.inventory.filter(item=>expectedIds.has(item.id))}),expectedDrops);
+    assert.equal((await bobDrops()).length,0);
     const returned=await leave('SiegeAlice');assert.deepEqual(carried(returned),carried(looted));assert.equal(returned.level,looted.level);assert.equal(returned.exp,looted.exp);assert.equal(returned.totalExperience,looted.totalExperience);assert.equal(returned.ender[0].id,'SiegeAlice-ender-main-only');assert.deepEqual(await fixture('main','chestState','SiegeAlice'),evidence.sourceChest);evidence.returnedAlice=returned;save();checked('Voluntary return brought current imported loot and preserved main ender storage and source chest');
     await post(28085,'/disconnect',{player:'SiegeAlice'});await sleep(500);await post(28085,'/connect',{player:'SiegeAlice'});const reconnect=await active('main','SiegeAlice');assert.deepEqual(carried(reconnect),carried(returned));checked('Reconnect preserved sole main inventory ownership');
 }
