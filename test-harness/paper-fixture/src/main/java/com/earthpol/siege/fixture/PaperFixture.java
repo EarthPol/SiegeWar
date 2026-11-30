@@ -51,11 +51,7 @@ public final class PaperFixture extends JavaPlugin implements Listener {
             String mode=configured==null?System.getenv("SIEGE_FIXTURE_MODE"):configured.get("mode").getAsString();
             canvasDevelopment="CANVAS_DEVELOPMENT_BOTS_ONLY".equals(mode);
             if(canvasDevelopment) {
-                Class<?> monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,null);
-                if(!Bukkit.getMinecraftVersion().equals("26.2") || !"canvas-26.2-941".equals(monitor.getField("PROFILE").get(null))
-                        || !Boolean.TRUE.equals(monitor.getField("installed").get(null)))
-                    throw new IllegalStateException("Development bot fixture requires pinned Canvas 26.2");
-                monitor.getMethod("healthy").invoke(null);
+                requireCanvasProfile("26.2", "canvas-26.2-941");
                 Path secret=getDataFolder().toPath().resolve("control.token");
                 if(!Files.isRegularFile(secret,LinkOption.NOFOLLOW_LINKS)||Files.size(secret)>1024)
                     throw new IllegalStateException("Private fixture token file missing");
@@ -63,6 +59,8 @@ public final class PaperFixture extends JavaPlugin implements Listener {
             } else {
                 if (!"LOCALHOST_DISPOSABLE_ONLY".equals(mode) || !getServer().getIp().equals("127.0.0.1"))
                     throw new IllegalStateException("Fixture requires explicit isolated test mode");
+                if ("26.3".equals(System.getenv("SIEGE_TEST_MINECRAFT_VERSION")))
+                    requireCanvasProfile("26.3", "canvas-26.3-1048");
                 token = Objects.requireNonNull(System.getenv("SIEGE_FIXTURE_TOKEN"));
             }
             regionThreads = canvasDevelopment || Boolean.parseBoolean(System.getenv("SIEGE_FIXTURE_REGION_THREADS"));
@@ -77,6 +75,14 @@ public final class PaperFixture extends JavaPlugin implements Listener {
             server.start();
             getLogger().info("Bot fixture ready on loopback port " + port);
         } catch (Exception error) { throw new IllegalStateException("Local fixture initialization failed", error); }
+    }
+
+    private static void requireCanvasProfile(String version, String profile) throws ReflectiveOperationException {
+        Class<?> monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,null);
+        if(!version.equals(Bukkit.getMinecraftVersion()) || !profile.equals(monitor.getField("PROFILE").get(null))
+                || !Boolean.TRUE.equals(monitor.getField("installed").get(null)))
+            throw new IllegalStateException("Bot fixture requires pinned Canvas profile " + profile);
+        monitor.getMethod("healthy").invoke(null);
     }
 
     @Override public void onDisable() { if(server != null)server.stop(0);if(executor != null)executor.shutdownNow();for(UUID id:grantedOperators)getServer().getOfflinePlayer(id).setOp(false); }
@@ -206,6 +212,6 @@ public final class PaperFixture extends JavaPlugin implements Listener {
     private ItemStack normalized(ItemStack source){if(source==null||source.getType().isAir())return source;ItemStack copy=source.clone();ItemMeta meta=copy.getItemMeta();meta.getPersistentDataContainer().remove(Objects.requireNonNull(NamespacedKey.fromString("siegeruntime:sandbox_item")));meta.getPersistentDataContainer().remove(Objects.requireNonNull(NamespacedKey.fromString("siegeruntime:custody_death_drop")));if(meta instanceof BlockStateMeta blockMeta&&blockMeta.getBlockState() instanceof org.bukkit.block.Container container){var inventory=container.getSnapshotInventory();for(int slot=0;slot<inventory.getSize();slot++)inventory.setItem(slot,normalized(inventory.getItem(slot)));blockMeta.setBlockState(container);}if(meta instanceof org.bukkit.inventory.meta.BundleMeta bundle)bundle.setItems(bundle.getItems().stream().map(this::normalized).toList());copy.setItemMeta(meta);return copy;}
     private Object inspect(Player player) {Map<String,Object> out=new LinkedHashMap<>();Location location=player.getLocation();out.put("player",player.getName());out.put("uuid",player.getUniqueId().toString());out.put("world",location.getWorld().getName());out.put("x",location.getX());out.put("y",location.getY());out.put("z",location.getZ());out.put("dead",player.isDead());out.put("inventory",Arrays.stream(player.getInventory().getContents()).map(this::item).toList());out.put("cursor",item(player.getItemOnCursor()));out.put("ender",Arrays.stream(player.getEnderChest().getContents()).map(this::item).toList());out.put("level",player.getLevel());out.put("exp",player.getExp());out.put("totalExperience",player.getTotalExperience());out.put("health",player.getHealth());out.put("food",player.getFoodLevel());out.put("bed",player.getRespawnLocation()==null?"":player.getRespawnLocation().toString());out.put("custody",custody(player));return out;}
     @SuppressWarnings({"rawtypes","unchecked"}) private Object custody(Player player) {try{for(Class service:getServer().getServicesManager().getKnownServices())if(service.getName().equals("com.earthpol.siege.transfer.paper.PaperCustody")){Object instance=getServer().getServicesManager().getRegistration(service).getProvider();if(player==null)return Map.of("quarantined",service.getMethod("quarantined").invoke(instance));return Map.of("active",service.getMethod("active",Player.class).invoke(instance,player),"frozen",service.getMethod("frozen",Player.class).invoke(instance,player),"quarantined",service.getMethod("quarantined").invoke(instance));}return Map.of("unavailable",true);}catch(Exception error){return Map.of("error",error.toString());}}
-    private Object storage(){try{Class<?> monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,null);monitor.getMethod("healthy").invoke(null);return Map.of("healthy",true,"generation",monitor.getMethod("generation").invoke(null),"instrumented",monitor.getField("transformed").get(null));}catch(Exception error){return Map.of("healthy",false,"error",error.getCause()==null?error.toString():error.getCause().toString());}}
+    private Object storage(){try{Class<?> monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,null);monitor.getMethod("healthy").invoke(null);return Map.of("healthy",true,"profile",monitor.getField("PROFILE").get(null),"generation",monitor.getMethod("generation").invoke(null),"instrumented",monitor.getField("transformed").get(null));}catch(Exception error){return Map.of("healthy",false,"error",error.getCause()==null?error.toString():error.getCause().toString());}}
     private void reply(HttpExchange exchange,int status,Object value) throws Exception {byte[] data=JSON.toJson(value).getBytes(StandardCharsets.UTF_8);exchange.getResponseHeaders().set("Content-Type","application/json");exchange.sendResponseHeaders(status,data.length);exchange.getResponseBody().write(data);}
 }

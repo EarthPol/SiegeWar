@@ -12,8 +12,11 @@ public final class StorageProviders {
             DurabilityProviders.attach(plugin,custody);return;
         }
         try {
-            if(org.bukkit.Bukkit.getMinecraftVersion().equals("26.2")) {
-                custody.registerDurabilityAdapter(new CanvasStorageProvider(plugin,plugin.getDataFolder().toPath().resolve("storage-checkpoints-region-v2")));return;
+            String canvasProfile = StorageProfiles.canvasForMinecraft(org.bukkit.Bukkit.getMinecraftVersion());
+            if (canvasProfile != null) {
+                var checkpoints = plugin.getDataFolder().toPath().resolve(StorageProfiles.canvasCheckpointDirectory(canvasProfile));
+                custody.registerDurabilityAdapter(new CanvasStorageProvider(plugin, checkpoints));
+                return;
             }
             PaperStorageProvider provider=new PaperStorageProvider(plugin.getDataFolder().toPath().resolve("storage-checkpoints"));
             provider.listen(plugin);custody.registerDurabilityAdapter(provider);

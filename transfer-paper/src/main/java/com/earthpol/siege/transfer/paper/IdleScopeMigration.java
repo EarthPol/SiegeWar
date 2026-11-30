@@ -11,12 +11,17 @@ import java.util.*;
 /** Explicit administrator authorization to change native scope only on a never-used custody backend. */
 final class IdleScopeMigration {
     static final String COMPATIBILITY="canvas-26.2-941-region-v2";
+    private static final String CANVAS_1048_COMPATIBILITY="canvas-26.3-1048-region-v2";
     private static final UUID GUARD=UUID.nameUUIDFromBytes("siege-custody-backend-guard-v1".getBytes(java.nio.charset.StandardCharsets.UTF_8));
     record Observation(long observedAtMillis,boolean authenticated,int sieges,int owners,int transfers,int recoveryPlans,String responseSha256) { }
     record Authorization(int schemaVersion,String operation,UUID migrationId,long createdAtMillis,String targetCompatibility,
                          String backendKind,String workerId,String legacyGuardSha256,String legacyHeadSha256,
                          String legacyManifestSha256,Observation first,Observation second) { }
     private IdleScopeMigration() { }
+    static boolean scopedCanvas(String compatibility) {
+        return COMPATIBILITY.equals(compatibility) || CANVAS_1048_COMPATIBILITY.equals(compatibility);
+    }
+
     static Path select(Path custody,PaperCustody.Settings settings,CustodyJournal journal)throws IOException {
         Path legacy=custody.resolve("backend").resolve(GUARD+".json");
         Path current=custody.resolve("backend-region-v2");

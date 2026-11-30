@@ -15,10 +15,11 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-/** Exact Canvas 941, with affected owner regions and explicit native dirty-file publications only. */
+/** Exact Canvas profiles with affected owner regions and explicit native dirty-file publications only. */
 public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
     private final JavaPlugin plugin;
     private final Class<?> monitor;
+    private final String profile, pin;
     private final ReceiptStore receipts;
     private final Optional<Recovery> cold;
     private final String witnessBoot;
@@ -42,11 +43,16 @@ public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
         this.plugin=plugin;
         try {
             monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,ClassLoader.getSystemClassLoader());checkHealth();
-            if(!Bukkit.getMinecraftVersion().equals("26.2") || !StorageProfiles.CANVAS.equals(monitor.getField("PROFILE").get(null)))
-                throw new IOException("Canvas custody requires its explicit exact Canvas 26.2 build 941 startup profile");
-            if(!Path.of((String)invoke("directory")).equals(directory.toAbsolutePath().normalize()))throw new IOException("Canvas agent checkpoint directory differs from plugin configuration");
-            ImplementationPin.verifyProfile(Bukkit.getServer().getClass(),StorageProfiles.CANVAS);
-            for(String name:StorageAgent.pins(StorageProfiles.CANVAS).stringPropertyNames()) {
+            profile = StorageProfiles.canvasForMinecraft(Bukkit.getMinecraftVersion());
+            if (profile == null || !profile.equals(field("PROFILE")))
+                throw new IOException("Canvas custody requires the exact startup profile for this Minecraft version");
+            pin = StorageProfiles.pin(profile);
+            if (!pin.equals(field("PIN")))
+                throw new IOException("Canvas custody startup implementation differs from the exact profile");
+            if (!Path.of((String)invoke("directory")).equals(directory.toAbsolutePath().normalize()))
+                throw new IOException("Canvas agent checkpoint directory differs from plugin configuration");
+            ImplementationPin.verifyProfile(Bukkit.getServer().getClass(), profile);
+            for (String name : StorageAgent.pins(profile).stringPropertyNames()) {
                 Class.forName(name.replace('/','.'),true,Bukkit.getServer().getClass().getClassLoader());
                 if(!(boolean)invoke("instrumented",new Class<?>[]{String.class},name))throw new IOException("Required Canvas storage instrumentation is missing: "+name);
             }
@@ -62,7 +68,7 @@ public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
             Bukkit.getPluginManager().registerEvents(this,plugin);
         }catch(ReflectiveOperationException error){throw new IOException("Pinned Canvas startup instrumentation is unavailable",unwrap(error));}
     }
-    @Override public String compatibilityId(){return "canvas-26.2-941-region-v2";}
+    @Override public String compatibilityId(){return profile+"-region-v2";}
     @Override public void checkHealth()throws IOException{invoke("healthy");}
     @Override public boolean recoveryCovers(UUID playerId)throws IOException {
         checkHealth();
@@ -71,7 +77,7 @@ public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
     @Override public Optional<Recovery> recoveryCheckpoint()throws IOException {
         checkHealth();
         var witnessed=ColdCheckpoint.verified(receipts,cold.map(Recovery::receipt).orElse(null),(String)invoke("coldReceipt"),
-                witnessBoot,(String)field("BOOT"),StorageProfiles.pin(StorageProfiles.CANVAS),(String)field("PIN"));
+                witnessBoot,(String)field("BOOT"),pin,(String)field("PIN"));
         return witnessed.isPresent()?cold:Optional.empty();
     }
     @Override public void noteAffected(Player player)throws IOException {
@@ -208,7 +214,7 @@ public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
                 files=SidecarManifest.compact(files);
                 var receipt=ReceiptStore.scoped(new ReceiptStore.Receipt((String)field("BOOT"),checkpoint.boundary().name(),checkpoint.player()==null?"":checkpoint.player().getUniqueId().toString(),
                         checkpoint.transferId()==null?"":checkpoint.transferId().toString(),fingerprint(checkpoint.before()),fingerprint(checkpoint.after()),
-                        (long)invoke("generation"),StorageProfiles.pin(StorageProfiles.CANVAS),System.currentTimeMillis(),List.of(),files));
+                        (long)invoke("generation"),pin,System.currentTimeMillis(),List.of(),files));
                 String id=receipts.commit(receipt);invoke("acknowledgeScoped",new Class<?>[]{String.class,Map.class},id,files);
                 actors.forEach((player,actor)->affected.remove(player,actor));
                 if(checkpoint.player()!=null)last.put(checkpoint.player().getUniqueId(),new Last(checkpoint.boundary(),checkpoint.player().getUniqueId(),checkpoint.transferId()));
@@ -228,7 +234,7 @@ public final class CanvasStorageProvider implements DurabilityAdapter,Listener {
             Map<String,String> files=new TreeMap<>(base);files.putAll(ScopedFileSnapshot.capture(selected,true));
             var receipt=ReceiptStore.scoped(new ReceiptStore.Receipt((String)field("BOOT"),checkpoint.boundary().name(),player.toString(),
                     checkpoint.transferId().toString(),fingerprint(checkpoint.before()),fingerprint(checkpoint.after()),
-                    (long)invoke("generation"),StorageProfiles.pin(StorageProfiles.CANVAS),System.currentTimeMillis(),List.of(),files));
+                    (long)invoke("generation"),pin,System.currentTimeMillis(),List.of(),files));
             String id=receipts.commit(receipt);invoke("acknowledgePlayer",new Class<?>[]{String.class,Map.class,Collection.class},id,files,selected);
             last.put(player,new Last(checkpoint.boundary(),player,checkpoint.transferId()));timings.receipt+=System.nanoTime()-receiptStart;return id;
         }finally{invoke("release");}

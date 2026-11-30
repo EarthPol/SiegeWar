@@ -25,7 +25,7 @@ final class NativeRegionImport {
         Receipt {
             if (schemaVersion != 1 || siegeId == null || snapshotId == null || sha256 == null
                     || !sha256.matches("[a-f0-9]{64}") || bounds == null || sanitationToken == null
-                    || !RegionSnapshotBundle.STORAGE_FORMAT.equals(storageFormat) || dataVersion <= 0 || files == null
+                    || dataVersion <= 0 || !RegionSnapshotBundle.storageFormat(dataVersion).equals(storageFormat) || files == null
                     || files.isEmpty() || files.size() > 4096 || files.stream().anyMatch(path -> !safeFile(path)))
                 throw new IllegalArgumentException("Invalid native instance import receipt");
             files = List.copyOf(files);
@@ -42,7 +42,7 @@ final class NativeRegionImport {
         if (!directory.getFileName().toString().equals("siege_" + siegeId))
             throw new IOException("Native import requires its sealed siege directory");
         var manifest = RegionSnapshotBundle.readManifest(artifact, bounds, maximumBytes);
-        if (!RegionSnapshotBundle.STORAGE_FORMAT.equals(manifest.storageFormat()) || manifest.dataVersion() != dataVersion)
+        if (manifest.dataVersion() != dataVersion || !RegionSnapshotBundle.storageFormat(dataVersion).equals(manifest.storageFormat()))
             throw new IOException("Native snapshot storage format or Minecraft data version differs from this worker");
         if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             Receipt existing = read(directory);

@@ -1,13 +1,18 @@
 param([string]$Player='SiegeAlice')
 $ErrorActionPreference='Stop'
 $taskRepo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$taskHome=(Resolve-Path -LiteralPath (Join-Path $taskRepo '.local-network-canvas')).Path
+$taskVersion=$env:SIEGE_TEST_MINECRAFT_VERSION ?? '26.2'
+$taskProfile=(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'canvas-pins.json') -Raw | ConvertFrom-Json -AsHashtable)[$taskVersion]
+if(-not $taskProfile){throw 'Unsupported Canvas fault fixture profile'}
+$taskHome=(Resolve-Path -LiteralPath (Join-Path $taskRepo $taskProfile.namespace)).Path
 $taskSecrets=Get-Content -LiteralPath (Join-Path $taskHome 'secrets.json') -Raw | ConvertFrom-Json
 $taskHeaders=@{Authorization='Bearer '+$taskSecrets.fixture}
-function Invoke-Fixture([string]$Action,$Data){Invoke-RestMethod -Uri ('http://127.0.0.1:28583/'+$Action) -Method Post -Headers $taskHeaders -ContentType 'application/json' -Body ($Data | ConvertTo-Json -Depth 30 -Compress) -TimeoutSec 50}
+$taskFixturePort=28083+$taskProfile.portOffset
+$taskCoordinatorPort=28081+$taskProfile.portOffset
+function Invoke-Fixture([string]$Action,$Data){Invoke-RestMethod -Uri ("http://127.0.0.1:${taskFixturePort}/"+$Action) -Method Post -Headers $taskHeaders -ContentType 'application/json' -Body ($Data | ConvertTo-Json -Depth 30 -Compress) -TimeoutSec 50}
 function Get-Ownership([string]$PlayerId){
     $taskRequest=@{schemaVersion=1;commandId=[guid]::NewGuid().ToString();type='CUSTODY_GET';expectedRevision=-1;actor=@{id='local-canvas-storage-fault';administrator=$true};payload=@{playerId=$PlayerId}}
-    $taskResponse=Invoke-RestMethod -Uri 'http://127.0.0.1:28581/v1/control' -Method Post -Headers @{Authorization='Bearer '+$taskSecrets.towny} -ContentType 'application/json' -Body ($taskRequest | ConvertTo-Json -Depth 10 -Compress) -TimeoutSec 15
+    $taskResponse=Invoke-RestMethod -Uri "http://127.0.0.1:${taskCoordinatorPort}/v1/control" -Method Post -Headers @{Authorization='Bearer '+$taskSecrets.towny} -ContentType 'application/json' -Body ($taskRequest | ConvertTo-Json -Depth 10 -Compress) -TimeoutSec 15
     if(-not $taskResponse.accepted){throw 'Coordinator refused the ownership query'}
     $taskResponse.data
 }
@@ -27,7 +32,7 @@ $taskPlayerFile=(Resolve-Path -LiteralPath (Join-Path $taskDataRoot ($taskLevel+
 if(-not $taskPlayerFile.StartsWith($taskDataRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Native player file escaped the isolated Canvas backend'}
 $taskBeforeHash=(Get-FileHash -LiteralPath $taskPlayerFile -Algorithm SHA256).Hash
 $taskBeforeFingerprint=Inventory-Fingerprint $taskBefore
-$taskFaultFile=Join-Path $taskDataRoot 'plugins/SiegeTownyBridge/storage-checkpoints/FAULT'
+$taskFaultFile=Join-Path $taskDataRoot "plugins/SiegeTownyBridge/$($taskProfile.checkpointDirectory)/FAULT"
 if(Test-Path -LiteralPath $taskFaultFile){throw 'Refusing to overwrite an existing native fault qualification'}
 $taskLock=[IO.FileStream]::new($taskPlayerFile,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
 try{

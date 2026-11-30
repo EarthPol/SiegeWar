@@ -19,6 +19,12 @@ import java.util.regex.Pattern;
 /** Streaming native Anvil snapshot. Only named terrain/POI files cross the server boundary. */
 public final class RegionSnapshotBundle {
     public static final String STORAGE_FORMAT = "canvas-26.2-941-anvil-v1";
+    private static final String CANVAS_1048_STORAGE_FORMAT = "canvas-26.3-1048-anvil-v1";
+    private static final int CANVAS_1048_DATA_VERSION = 5023;
+
+    public static String storageFormat(int dataVersion) {
+        return dataVersion == CANVAS_1048_DATA_VERSION ? CANVAS_1048_STORAGE_FORMAT : STORAGE_FORMAT;
+    }
     private static final long MAGIC = 0x5349454752474e31L; // SIEGRGN1
     private static final int VERSION = 1, HEADER_BYTES = 12, MAX_MANIFEST_BYTES = 1024 * 1024;
     private static final int MAX_FILES = 4096, MAX_REGIONS = 64, BUFFER_BYTES = 64 * 1024;
@@ -61,7 +67,7 @@ public final class RegionSnapshotBundle {
             if (Files.size(source.file()) != source.length()) throw new IOException("Native snapshot source length changed");
             entries.add(new Entry(source.relativePath(), name.regionX(), name.regionZ(), source.length(), source.sha256()));
         }
-        Manifest manifest = new Manifest(VERSION, STORAGE_FORMAT, dataVersion, bounds, entries);
+        Manifest manifest = new Manifest(VERSION, storageFormat(dataVersion), dataVersion, bounds, entries);
         long payloadBytes = validate(manifest, bounds, maximumBytes);
         byte[] metadata = Protocol.JSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
         if (metadata.length > MAX_MANIFEST_BYTES) throw new IOException("Native snapshot manifest exceeds its size limit");
@@ -199,7 +205,7 @@ public final class RegionSnapshotBundle {
 
     private static long validate(Manifest manifest, Protocol.Bounds expected, long maximumBytes) throws IOException {
         if (maximumBytes <= 0 || manifest == null || manifest.formatVersion() != VERSION
-                || !STORAGE_FORMAT.equals(manifest.storageFormat()) || manifest.dataVersion() <= 0
+                || !storageFormat(manifest.dataVersion()).equals(manifest.storageFormat()) || manifest.dataVersion() <= 0
                 || expected == null || !expected.equals(manifest.bounds()) || manifest.files().isEmpty()
                 || manifest.files().size() > MAX_FILES) throw new IOException("Native snapshot manifest is incompatible with declaration");
         long minX = Math.floorDiv(expected.minX(), 512), minZ = Math.floorDiv(expected.minZ(), 512);

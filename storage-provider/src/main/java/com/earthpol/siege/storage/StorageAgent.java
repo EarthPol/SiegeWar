@@ -26,13 +26,14 @@ public final class StorageAgent {
         ReceiptStore store=new ReceiptStore(StorageMonitor.receiptDirectory);
         Optional<String> head=store.head();
         ReceiptStore.Receipt witness=head.isPresent()?store.read(head.get()):null;
-        if(StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)) {
+        boolean canvas=StorageProfiles.isCanvas(StorageMonitor.PROFILE);
+        if(canvas) {
             if(witness!=null&&witness.schema()!=2)throw new IOException("Legacy Canvas checkpoint directory requires explicit idle migration to a separate scoped-v2 directory");
             StorageMonitor.initializeScoped(witness==null?Map.of():witness.files());
         }
         // Before Paper loads any world, retain proof of an exact last acknowledged global storage image.
         try {
-            boolean exactPending=!StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)||witness!=null&&StorageMonitor.scopedStartupCovered(witness.files().keySet());
+            boolean exactPending=!canvas||witness!=null&&StorageMonitor.scopedStartupCovered(witness.files().keySet());
             if(head.isPresent()&&exactPending&&store.verify(head.get()))StorageMonitor.establishColdReceipt(head.get(),witness);
         }
         catch(IOException error){StorageMonitor.caught(error,"cold checkpoint verification");}
@@ -73,6 +74,8 @@ public final class StorageAgent {
         }return pins;
     }
     static byte[] instrument(String owner,byte[] bytes)throws IOException {
+        String profile=StorageMonitor.PROFILE;
+        boolean canvas=StorageProfiles.isCanvas(profile);
         ClassReader reader=new ClassReader(bytes);ClassWriter writer=new ClassWriter(reader,ClassWriter.COMPUTE_MAXS);
         int[] count={0};
         reader.accept(new ClassVisitor(Opcodes.ASM9,writer) {
@@ -81,14 +84,14 @@ public final class StorageAgent {
                 boolean report=owner.endsWith("ProblemReporter$Collector")&&name.equals("report");
                 boolean replace=owner.endsWith("/Util")&&name.equals("safeReplaceFile");
                 boolean finalStop=owner.equals("net/minecraft/server/MinecraftServer")&&name.equals("stopPart2");
-                boolean save=selected(owner,name);
-                boolean regionClose=StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)&&owner.endsWith("/RegionFileStorage")&&name.equals("close");
-                boolean regionWrite=StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)&&owner.endsWith("/RegionFileStorage")
+                boolean save=selected(owner,name,profile,canvas);
+                boolean regionClose=canvas&&owner.endsWith("/RegionFileStorage")&&name.equals("close");
+                boolean regionWrite=canvas&&owner.endsWith("/RegionFileStorage")
                         &&(name.equals("moonrise$startWrite")||name.equals("moonrise$finishWrite")||name.equals("write"));
-                boolean regionAccess=StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)&&owner.endsWith("/RegionFileStorage")
+                boolean regionAccess=canvas&&owner.endsWith("/RegionFileStorage")
                         &&(name.equals("getRegionFile")||name.equals("moonrise$getRegionFileIfExists")
                         ||name.equals("moonrise$readData")||name.equals("moonrise$finishRead")||name.equals("read")||name.equals("scanChunk"));
-                boolean regionFileWrite=StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)&&owner.endsWith("/RegionFile")&&save;
+                boolean regionFileWrite=canvas&&owner.endsWith("/RegionFile")&&save;
                 boolean localRegion=regionWrite||regionAccess||regionFileWrite;
                 if(!save&&!report&&!replace&&!finalStop&&!localRegion)return delegate;
                 count[0]++;
@@ -103,14 +106,15 @@ public final class StorageAgent {
                         if(save||replace){visitLdcInsn(operation);call("enter","(Ljava/lang/String;)V");}
                         super.visitLabel(start);
                         if(replace){
-                            if(StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)) {
+                            if(canvas) {
                                 visitVarInsn(Opcodes.ALOAD,0);visitVarInsn(Opcodes.ALOAD,2);call("beforeScopedReplace","(Ljava/nio/file/Path;Ljava/nio/file/Path;)V");
                             }
                             visitVarInsn(Opcodes.ALOAD,0);visitVarInsn(Opcodes.ALOAD,1);call("beforeReplace","(Ljava/nio/file/Path;Ljava/nio/file/Path;)V");
                         }
                         if(regionWrite)regionArguments("beforeRegionWrite");
                         if(regionFileWrite) {
-                            if(name.equals("write")||name.equals("clear")||name.equals("setOversized")) {
+                            // Canvas 1048 can also publish an external chunk during header repair.
+                            if(name.equals("write")||name.equals("clear")||name.equals("setOversized")||name.equals("moveToExternalFile")) {
                                 nativeFilePath();visitMethodInsn(Opcodes.INVOKEINTERFACE,"java/nio/file/Path","getParent","()Ljava/nio/file/Path;",true);
                                 if(name.equals("setOversized")){visitVarInsn(Opcodes.ILOAD,1);visitVarInsn(Opcodes.ILOAD,2);}
                                 else chunkCoordinates();
@@ -180,14 +184,17 @@ public final class StorageAgent {
         if(count[0]==0)throw new IOException("No storage methods matched "+owner);
         return writer.toByteArray();
     }
-    private static boolean selected(String owner,String name) {
+    private static boolean selected(String owner,String name,String profile,boolean canvas) {
         if(owner.endsWith("/PlayerDataStorage"))return name.equals("save");
         if(owner.endsWith("LevelStorageSource$LevelStorageAccess"))return name.equals("saveLevelData")||name.equals("saveDataTag");
         if(owner.endsWith("/RegionFileStorage"))return name.equals("moonrise$startWrite")||name.equals("moonrise$finishWrite")||name.equals("write")||name.equals("flush")
-                ||StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE)&&name.equals("close");
-        if(owner.endsWith("/RegionFile")&&StorageProfiles.CANVAS.equals(StorageMonitor.PROFILE))
-            return name.equals("close")||name.equals("recalculateHeader")||name.equals("writeHeader")||name.equals("writeOversizedMeta")
-                    ||name.equals("setOversized")||name.equals("clear")||name.equals("write")||name.equals("padToFullSector");
+                ||canvas&&name.equals("close");
+        if(owner.endsWith("/RegionFile")&&canvas) {
+            if(name.equals("close")||name.equals("writeHeader")||name.equals("clear")||name.equals("write")||name.equals("padToFullSector"))return true;
+            if(StorageProfiles.CANVAS_1048.equals(profile))
+                return name.equals("moonrise$recalculateHeader")||name.equals("moveToExternalFile")||name.equals("backupRegionFile");
+            return name.equals("recalculateHeader")||name.equals("writeOversizedMeta")||name.equals("setOversized");
+        }
         if(owner.endsWith("/SerializableChunkData"))return name.equals("write")||name.equals("copyOf");
         if(owner.endsWith("/NewChunkHolder"))return name.equals("save")||name.startsWith("saveChunk")||name.equals("saveEntities")||name.equals("savePOI")||name.startsWith("lambda$saveChunk$");
         if(owner.endsWith("/ChunkEntitySlices"))return name.equals("save");

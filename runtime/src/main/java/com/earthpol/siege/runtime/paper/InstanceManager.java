@@ -9,6 +9,7 @@ import com.earthpol.siege.runtime.persistence.AtomicJsonStore;
 import com.earthpol.siege.runtime.persistence.SnapshotFiles;
 import com.earthpol.siege.runtime.persistence.FinishedInstanceFiles;
 import com.earthpol.siege.runtime.persistence.RegionSnapshotBundle;
+import com.earthpol.siege.storage.CanvasRegionExport;
 import com.earthpol.siege.transfer.paper.BackendScheduler;
 import io.papermc.paper.block.TileStateInventoryHolder;
 import net.kyori.adventure.text.Component;
@@ -328,7 +329,7 @@ public final class InstanceManager implements AutoCloseable, com.earthpol.siege.
         Path directory;
         try { directory = instanceDirectory(request.siegeId()); }
         catch (IOException error) { failProvision(managed, result, error); return result; }
-        boolean nativeSupported = BackendScheduler.regionized() && Bukkit.getMinecraftVersion().equals("26.2");
+        boolean nativeSupported = BackendScheduler.regionized() && CanvasRegionExport.supported();
         CompletableFuture.supplyAsync(() -> {
             try {
                 validateArtifact(request);
@@ -436,7 +437,7 @@ public final class InstanceManager implements AutoCloseable, com.earthpol.siege.
             throw new IllegalStateException("Native instance path differs from its sealed siege identity");
         if (request.minY() < world.getMinHeight() || request.maxY() >= world.getMaxHeight())
             throw new IllegalArgumentException("Declaration bounds exceed worker world height");
-        com.earthpol.siege.storage.CanvasRegionExport.registerImportedFiles(world, managed.nativeImport.files());
+        CanvasRegionExport.registerImportedFiles(world, managed.nativeImport.files());
         if (plugin.getConfig().getBoolean("transfers.enabled", false) && !plugin.getConfig().getBoolean("development-mode", false))
             world.getPersistentDataContainer().set(new NamespacedKey(plugin, "network_custody_world"), PersistentDataType.BYTE, (byte) 1);
         return configureWorld(managed);

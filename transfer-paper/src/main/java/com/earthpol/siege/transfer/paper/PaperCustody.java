@@ -119,7 +119,7 @@ public final class PaperCustody implements AutoCloseable {
         if(started || durability!=null || adapter.compatibilityId()==null || adapter.compatibilityId().isBlank()
                 || adapter.compatibilityId().length()>112 || adapter.compatibilityId().chars().anyMatch(Character::isWhitespace))
             throw new IllegalArgumentException("Invalid or already registered durability adapter");
-        if(IdleScopeMigration.COMPATIBILITY.equals(adapter.compatibilityId()))try {
+        if(IdleScopeMigration.scopedCanvas(adapter.compatibilityId()))try {
             Path selected=IdleScopeMigration.select(settings.directory(),settings,journal);
             BootGuard replacement=new BootGuard(selected);guard.close();guard=replacement;
         }catch(IOException error){throw new java.io.UncheckedIOException("Native scope migration was not authorized",error);}

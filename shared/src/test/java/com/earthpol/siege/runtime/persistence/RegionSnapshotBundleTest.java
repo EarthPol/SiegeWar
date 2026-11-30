@@ -67,6 +67,22 @@ class RegionSnapshotBundleTest {
         assertFalse(RegionSnapshotBundle.detect(legacy));
     }
 
+    @Test void pinsCanvas1048ArtifactsToTheirOwnDataVersionAndStorageFormat() throws Exception {
+        var sources = List.of(source("region/r.-1.-2.mca", region(2)));
+        Path legacy = directory.resolve("canvas941.native");
+        Path updated = directory.resolve("canvas1048.native");
+
+        var before = RegionSnapshotBundle.write(legacy, negative, 4903, sources, CAP);
+        var after = RegionSnapshotBundle.write(updated, negative, 5023, sources, CAP);
+
+        assertEquals(RegionSnapshotBundle.STORAGE_FORMAT, before.storageFormat());
+        assertEquals("canvas-26.3-1048-anvil-v1", after.storageFormat());
+        assertEquals(before, RegionSnapshotBundle.readManifest(legacy, negative, CAP));
+        assertEquals(after, RegionSnapshotBundle.readManifest(updated, negative, CAP));
+        rejected(updated, json -> json.addProperty("storageFormat", before.storageFormat()));
+        rejected(updated, json -> json.addProperty("dataVersion", before.dataVersion()));
+    }
+
     @Test void clipsOnlyInstalledHeadersAndOmitsOutsideSidecarsAfterVerifyingRawBytes() throws Exception {
         Protocol.Bounds oneChunk = new Protocol.Bounds(UUID.randomUUID(), -16, -64, -16, 16, 384, 16);
         byte[] raw = region(4);

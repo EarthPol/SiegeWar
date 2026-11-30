@@ -1,0 +1,48 @@
+{
+  "26.2": {
+    "namespace": ".local-network-canvas",
+    "portOffset": 500,
+    "build": 941,
+    "profile": "canvas-26.2-941",
+    "checkpointDirectory": "storage-checkpoints-region-v2",
+    "dataVersion": 4903,
+    "launcherSha256": "3fc95dbfadb8c447035563f09a81951faf90f5e9a66062ca3f513041197a1ad3",
+    "patchedSha256": "5d85043f89a873298f0e5d27770620769d3f8becac6ef1c87dd4d352adabba16",
+    "proxyJar": "velocity-development.jar",
+    "proxySha256": "0c3d16b70ed757638b696a9a87d670b4301f23a6fef30c3acbbd9b0e0d7b29bb",
+    "townyJar": "towny-0.103.2.13.jar",
+    "townySha256": "b19c2bddc55ca2172a67409d1211a2ccf60d714db53bdc760c0b467275ea67ae",
+    "protocol": 776,
+    "minecraftData": "3.117.0",
+    "schemaPR": "1333",
+    "schemaCommit": "4005723728fe00435209ebdd2234e9fb1184a184",
+    "schemaHashes": {
+      "protocol.json": "6616b2df2bb8cb3ed520d55aba835115ae2258099409d97c6c559105e8d120d7",
+      "version.json": "e4a731efdc228a6dafd61eb842e8eb76f9d6b766979254d743e161b86d7c1d0c"
+    }
+  },
+  "26.3": {
+    "namespace": ".local-network-canvas-26-3",
+    "portOffset": 600,
+    "build": 1048,
+    "profile": "canvas-26.3-1048",
+    "checkpointDirectory": "storage-checkpoints-canvas-26.3-1048-region-v2",
+    "dataVersion": 5023,
+    "launcherSha256": "ef1ee5685b63a47e3bb3d22bca96cff490e92476fb970877b8c106d334c4c329",
+    "patchedSha256": "0d07aa6128d9a5c41f1c71b5f1721a92cd537bc0fdcdeeb575ad33897c9e1a2e",
+    "proxyJar": "velocity-4.3.1-45.jar",
+    "proxySha256": "0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75",
+    "townyJar": "towny-live-0.103.3.0.jar",
+    "townySha256": "97d9e741ef8a967564125ad653f86740a4e67db69dc6575ef4c67d2e5b93c719",
+    "protocol": 777,
+    "minecraftData": "3.119.0",
+    "minecraftProtocolArchive": "https://codeload.github.com/DallasCarraher/node-minecraft-protocol/tar.gz/a1a33809c49553e544a7efd3d8bc03eb0867f4ab",
+    "minecraftProtocolArchiveSha256": "df5d1513e76e611eb5235d3d66f475f7b186d7dd99b9b22f7ce7e3bd2b0e5308",
+    "schemaPR": "1301",
+    "schemaCommit": "312f3cada17a7d9e2e1a1834fe26f17296163096",
+    "schemaHashes": {
+      "protocol.json": "c2182c8a0c00fa9767fcf34fedac683de1aef7acd113f64a9b375586c1a38fba",
+      "version.json": "0d08bd2b5bce95b84405b8d39d259a365663789d22e968bdbdad9a2d4b2cc45f"
+    }
+  }
+}

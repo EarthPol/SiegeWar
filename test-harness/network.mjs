@@ -25,11 +25,22 @@ const commonEnv={...process.env,SIEGE_FIXTURE_MODE:'LOCALHOST_DISPOSABLE_ONLY',S
     SIEGE_PROXY_TOKEN:secrets.proxy,SIEGE_COORDINATOR_CONFIG:path.join(home,'coordinator','config.json')};
 
 function prepare(){
+    for(const input of [
+        artifact('towny-bridge','siege-towny-bridge'),
+        artifact('runtime','siege-runtime'),
+        artifact('coordinator','siege-coordinator'),
+        artifact('velocity','siege-velocity'),
+        artifact('test-harness/paper-fixture','siege-paper-fixture'),
+        artifact('test-harness/velocity-fixture','siege-velocity-fixture'),
+        townyJar
+    ]){
+        if(!fs.existsSync(input))throw Error(`Required qualification artifact is missing: ${input}`);
+    }
     for(const [server,serverPort] of [['main',port(25591)],['worker',port(25592)]]) {
         const dir=path.join(home,server);fs.mkdirSync(dir,{recursive:true});
         write(path.join(dir,'eula.txt'),'eula=true\n');
         write(path.join(dir,'bukkit.yml'),'settings:\n  allow-end: false\n');
-        write(path.join(dir,'server.properties'),`server-ip=127.0.0.1\nserver-port=${serverPort}\nonline-mode=false\nenforce-secure-profile=false\nlevel-name=fixture-flat\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}\nspawn-protection=0\ndifficulty=peaceful\nspawn-monsters=false\nview-distance=3\nsimulation-distance=3\nmax-players=6\nallow-nether=false\nnetwork-compression-threshold=256\nmax-tick-time=120000\n`);
+        write(path.join(dir,'server.properties'),`server-ip=127.0.0.1\nserver-port=${serverPort}\nonline-mode=false\nenforce-secure-profile=false\nwhite-list=false\nenforce-whitelist=false\nlevel-name=fixture-flat\nlevel-type=minecraft:flat\ngenerator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}\nspawn-protection=0\ndifficulty=peaceful\nspawn-monsters=false\nview-distance=3\nsimulation-distance=3\nmax-players=6\nallow-nether=false\nnetwork-compression-threshold=256\nmax-tick-time=120000\n`);
         write(path.join(dir,'config','paper-global.yml'),`_version: 30\nproxies:\n  velocity:\n    enabled: true\n    online-mode: true\n    secret: '${secrets.forwarding}'\n`);
         write(path.join(dir,'plugins','bStats','config.yml'),'enabled: false\n');
         copy(artifact('test-harness/paper-fixture','siege-paper-fixture'),path.join(dir,'plugins','siege-local-fixture.jar'));
@@ -63,7 +74,15 @@ function start(target){
     let jar=isPaper?serverJar:target==='proxy'?proxyJar:artifact('coordinator','siege-coordinator');
     const args=['-Xms256M',isPaper?'-Xmx1500M':'-Xmx512M'];
     if(isPaper&&process.env.SIEGE_TEST_ACTIVE_PROCESSORS){const processors=Number(process.env.SIEGE_TEST_ACTIVE_PROCESSORS);if(!Number.isSafeInteger(processors)||processors<1)throw Error('Invalid test processor count');args.push(`-XX:ActiveProcessorCount=${processors}`);}
-    if(isPaper&&process.env.SIEGE_TEST_JAVA_AGENT){const profile=process.env.SIEGE_TEST_STORAGE_PROFILE;const checkpointDirectory=profile==='canvas-26.2-941'?'storage-checkpoints-region-v2':'storage-checkpoints';const directory=`plugins/${target==='main'?'SiegeTownyBridge':'SiegeRuntime'}/${checkpointDirectory}`;if(profile&&!/^[a-z][a-z0-9.-]+$/.test(profile))throw Error('Invalid test storage profile');args.push(`-javaagent:${path.resolve(process.env.SIEGE_TEST_JAVA_AGENT)}=${profile?`profile=${profile},dir=${directory}`:directory}`);}
+    if(isPaper&&process.env.SIEGE_TEST_JAVA_AGENT){
+        const profile=process.env.SIEGE_TEST_STORAGE_PROFILE;
+        const checkpointDirectory=process.env.SIEGE_TEST_STORAGE_CHECKPOINT_DIRECTORY
+            ??(profile==='canvas-26.2-941'?'storage-checkpoints-region-v2':'storage-checkpoints');
+        if(profile&&!/^[a-z][a-z0-9.-]+$/.test(profile))throw Error('Invalid test storage profile');
+        if(!/^storage-checkpoints(?:-[a-z0-9.-]+)?$/.test(checkpointDirectory))throw Error('Invalid test storage checkpoint directory');
+        const directory=`plugins/${target==='main'?'SiegeTownyBridge':'SiegeRuntime'}/${checkpointDirectory}`;
+        args.push(`-javaagent:${path.resolve(process.env.SIEGE_TEST_JAVA_AGENT)}=${profile?`profile=${profile},dir=${directory}`:directory}`);
+    }
     args.push('-jar',jar);if(isPaper)args.push('--nogui');
     const output=fs.openSync(path.join(cwd,'harness.log'),'a');
     const child=spawn(java,args,{cwd,env:{...commonEnv,SIEGE_FIXTURE_PORT:String(port(target==='main'?28083:28084)),SIEGE_FIXTURE_REGION_THREADS:process.env.SIEGE_TEST_REGION_THREADS??'false'},stdio:['pipe',output,output],windowsHide:true});

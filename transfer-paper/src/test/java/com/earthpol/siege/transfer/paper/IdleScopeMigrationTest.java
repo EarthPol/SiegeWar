@@ -26,6 +26,39 @@ class IdleScopeMigrationTest {
             try(var guard=new BootGuard(selected)){assertTrue(guard.quarantined());}
         }
     }
+
+    @Test void canvas1048UsesExistingScopedGuardAndPreservesSettledHistory()throws Exception {
+        var settings=settings();
+        Path legacy=settings.directory().resolve("backend");
+        try(var guard=new BootGuard(legacy)){guard.begin();}
+        byte[] legacyGuard=Files.readAllBytes(legacy.resolve(GUARD+".json"));
+        authorization(settings,0,true);
+
+        assertTrue(IdleScopeMigration.scopedCanvas("canvas-26.2-941-region-v2"));
+        assertTrue(IdleScopeMigration.scopedCanvas("canvas-26.3-1048-region-v2"));
+        assertFalse(IdleScopeMigration.scopedCanvas("canvas-26.3-1049-region-v2"));
+        try(var journal=new CustodyJournal(settings.directory().resolve("players"))) {
+            Path existing=IdleScopeMigration.select(settings.directory(),settings,journal);
+            try(var guard=new BootGuard(existing)) {
+                guard.begin();
+                journal.record(UUID.randomUUID(),UUID.randomUUID(),CustodyJournal.Stage.RELEASED,null,null,null);
+                guard.cleanCheckpoint(journal.settled(),"canvas-941:final");
+            }
+
+            assertFalse(journal.neverUsed());
+            Path upgraded=IdleScopeMigration.select(settings.directory(),settings,journal);
+            assertEquals(existing,upgraded);
+            try(var guard=new BootGuard(upgraded)) {
+                assertFalse(guard.quarantined());
+                guard.begin();
+            }
+            try(var guard=new BootGuard(upgraded)) {
+                assertTrue(guard.quarantined());
+            }
+        }
+        assertArrayEquals(legacyGuard,Files.readAllBytes(legacy.resolve(GUARD+".json")));
+    }
+
     @Test void pendingCoordinatorUnknownOrMissingProofCannotBypassLegacyGuard()throws Exception {
         var settings=settings();
         try(var guard=new BootGuard(settings.directory().resolve("backend"))){guard.begin();}

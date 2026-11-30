@@ -42,8 +42,7 @@ public final class StorageMonitor {
                 // A boot without a cold witness may inherit hashes it never verified. Final native shutdown
                 // refreshes every explicit watched name, including absence witnesses, without discovering files.
                 Map<String,String> files=scoped==null?ReceiptStore.snapshot(roots,true)
-                        :PROFILE.equals("canvas-26.2-941")?ReceiptStore.snapshotFiles(requiredScoped().paths(),true):scopedSnapshot(true);
-                if(scoped!=null&&PROFILE.equals("canvas-26.2-941"))files=SidecarManifest.compact(files);
+                        :SidecarManifest.compact(ReceiptStore.snapshotFiles(requiredScoped().paths(),true));
                 var value=new ReceiptStore.Receipt(BOOT,"CLEAN_SHUTDOWN","","","","",generation(),PIN,
                         System.currentTimeMillis(),roots,files);
                 String receipt=store.commit(scoped==null?value:ReceiptStore.scoped(value));
@@ -227,7 +226,7 @@ public final class StorageMonitor {
     /** Called only by premain, after verification and before any server or plugin writer can start. */
     public static void establishColdReceipt(String receipt,ReceiptStore.Receipt value)throws IOException {
         if(installed||coldReceipt!=null||receipt==null||!value.pin().equals(PIN))throw new IOException("Cold storage witness can only be established during startup");
-        if(scoped!=null&&PROFILE.equals("canvas-26.2-941"))requiredScoped().compactVerifiedBase();
+        if(scoped!=null)requiredScoped().compactVerifiedBase();
         Set<String> present=new HashSet<>();value.files().forEach((path,hash)->{if(!ReceiptStore.ABSENT.equals(hash))present.add(path);});
         coldPresentPaths=Set.copyOf(present);coldBoundary=value.boundary();coldReceipt=receipt;
     }

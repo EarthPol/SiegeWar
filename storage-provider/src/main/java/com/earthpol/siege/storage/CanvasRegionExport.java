@@ -1,6 +1,7 @@
 package com.earthpol.siege.storage;
 
 import com.earthpol.siege.control.Protocol;
+import com.earthpol.siege.runtime.persistence.RegionSnapshotBundle;
 import org.bukkit.*;
 import org.bukkit.plugin.Plugin;
 
@@ -15,7 +16,7 @@ import java.util.concurrent.*;
 
 /** Native declaration export. No block iteration, world discovery, player save, or custody HEAD changes. */
 public final class CanvasRegionExport {
-    public static final String STORAGE_FORMAT="canvas-26.2-941-anvil-v1";
+    public static final String STORAGE_FORMAT=RegionSnapshotBundle.STORAGE_FORMAT;
     public record FileEntry(String relativePath,long length,String sha256) { }
     public record Export(Path directory,List<FileEntry> files,int dataVersion) {
         public Export { files=List.copyOf(files); }
@@ -71,11 +72,21 @@ public final class CanvasRegionExport {
         }catch(Exception error){return CompletableFuture.failedFuture(error);}
     }
 
+    public static boolean supported() {
+        try {
+            monitor();
+            return true;
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
     private static Class<?> monitor()throws IOException {
         try {
             Class<?> monitor=Class.forName("com.earthpol.siege.storage.StorageMonitor",true,ClassLoader.getSystemClassLoader());
-            if(!StorageProfiles.CANVAS.equals(monitor.getField("PROFILE").get(null))
-                    ||!StorageProfiles.pin(StorageProfiles.CANVAS).equals(monitor.getField("PIN").get(null))
+            String profile=StorageProfiles.canvasForMinecraft(Bukkit.getMinecraftVersion());
+            if(profile==null || !profile.equals(monitor.getField("PROFILE").get(null))
+                    ||!StorageProfiles.pin(profile).equals(monitor.getField("PIN").get(null))
                     ||!(boolean)monitor.getMethod("instrumented",String.class).invoke(null,"net/minecraft/world/level/chunk/storage/RegionFileStorage")
                     ||!(boolean)monitor.getMethod("instrumented",String.class).invoke(null,"net/minecraft/world/level/chunk/storage/RegionFile"))
                 throw new IOException("Native declaration export requires the pinned Canvas region writer hooks");
@@ -164,7 +175,7 @@ public final class CanvasRegionExport {
         if(files.stream().noneMatch(file->file.relativePath().startsWith("region/")&&file.relativePath().endsWith(".mca")))
             throw new IOException("Selected declaration terrain has no existing native region files");
         files.sort(Comparator.comparing(FileEntry::relativePath));
-        byte[] manifest=Protocol.JSON.toJson(new Manifest(STORAGE_FORMAT,dataVersion,bounds,files)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] manifest=Protocol.JSON.toJson(new Manifest(RegionSnapshotBundle.storageFormat(dataVersion),dataVersion,bounds,files)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         try(FileChannel output=FileChannel.open(destination.resolve("export-manifest.json"),StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE)) {
             ByteBuffer bytes=ByteBuffer.wrap(manifest);while(bytes.hasRemaining())output.write(bytes);output.force(true);
         }

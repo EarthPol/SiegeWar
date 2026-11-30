@@ -72,3 +72,11 @@ The first case cancels preparation with one online current inventory and one off
 The fixture's war chest is zero and no external economy provider is installed. This live run cannot establish a nonzero monetary refund; focused settlement tests must cover confirmed-reservation refund identity and ambiguous external effects separately. `/townState` is a read-only fixture endpoint taking `{town}` and reports relevant Towny outcome/cancellation/immunity metadata.
 
 Observed administrator results and limits are recorded in [the qualification report](../docs/admin-validation.md); operational commands are in [the administrator guide](../docs/admin-operations.md).
+
+## Canvas 26.3 qualification
+
+Build the platform for Java 25, then run `./test-harness/canvas.ps1 -CanvasVersion 26.3 -Action prepare -AssetDirectory @($releaseArtifacts, $townyFixtureArtifacts)`. Stage the exact launcher, proxy and deployed Towny JAR named in `canvas-pins.json` in those input directories. Preparation checks those hashes and verifies the patched Canvas server produced by the launcher. It keeps disposable worlds, tokens and evidence in the ignored `.local-network-canvas-26-3` namespace.
+
+Pass `-CanvasVersion 26.3` to every Canvas harness action. Run `network` and `bots` in separate shells. Run `setup` once, then `bind` and `happy`. The full qualification also requires `outage`, `stage-supplies`, `finish`, `escrow`, `restart`, `deliver` and finally `storage-fault` before creating a `receipt`. On a failed check, retain the namespace and record the observed boundary.
+
+The fixture uses loopback-only offline test identities and the pinned Towny fixture JAR. A passing receipt covers the exact SiegeWar role artifacts on native Canvas storage. A separate stage with the deployed Main plugin bundle is required for network-wide compatibility.

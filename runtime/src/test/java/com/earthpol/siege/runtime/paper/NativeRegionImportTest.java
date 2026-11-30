@@ -94,6 +94,22 @@ class NativeRegionImportTest {
         assertFalse(Files.exists(directory));
     }
 
+    @Test void canvas263RequiresMatchingDataVersionAndReadsBackItsSealedReceipt() throws Exception {
+        int canvas263DataVersion = 5023;
+        Path artifact = artifact(true, false, canvas263DataVersion), directory = destination();
+        String sha = ControlClient.sha256(artifact);
+        assertThrows(IOException.class, () -> NativeRegionImport.prepare(artifact, directory, siege, snapshot,
+                sha, bounds, 4903, CAP, -8, -8));
+        assertFalse(Files.exists(directory));
+
+        var receipt = NativeRegionImport.prepare(artifact, directory, siege, snapshot,
+                sha, bounds, canvas263DataVersion, CAP, -8, -8);
+        assertEquals("canvas-26.3-1048-anvil-v1", receipt.storageFormat());
+        assertEquals(receipt, NativeRegionImport.read(directory));
+        assertEquals(receipt, NativeRegionImport.prepare(artifact, directory, siege, snapshot,
+                sha, bounds, canvas263DataVersion, CAP, -8, -8));
+    }
+
     @Test void neverOverwritesAnUnsealedWorldOrCorruptImportReceipt() throws Exception {
         Path artifact = artifact(true), directory = destination();
         Files.createDirectories(directory);
@@ -117,6 +133,10 @@ class NativeRegionImportTest {
     }
 
     private Path artifact(boolean bannerPresent, boolean unpadded) throws Exception {
+        return artifact(bannerPresent, unpadded, DATA_VERSION);
+    }
+
+    private Path artifact(boolean bannerPresent, boolean unpadded, int dataVersion) throws Exception {
         byte[] bytes = new byte[unpadded ? 2 * 4096 + 9 : 4 * 4096];
         Arrays.fill(bytes, 8192, bytes.length, (byte) 37);
         ByteBuffer header = ByteBuffer.wrap(bytes);
@@ -126,14 +146,18 @@ class NativeRegionImportTest {
         }
         if (bannerPresent) header.putInt(1023 * 4, (2 << 8) | 1);
         record(header, 2 * 4096);
-        return artifact(bytes);
+        return artifact(bytes, dataVersion);
     }
 
     private Path artifact(byte[] bytes) throws Exception {
+        return artifact(bytes, DATA_VERSION);
+    }
+
+    private Path artifact(byte[] bytes, int dataVersion) throws Exception {
         Path source = Files.write(temporary.resolve("source-" + UUID.randomUUID() + ".mca"), bytes);
         Path sidecar = Files.write(temporary.resolve("sidecar-" + UUID.randomUUID()), new byte[]{1, 2, 3});
         Path artifact = temporary.resolve("snapshot-" + UUID.randomUUID() + ".native");
-        RegionSnapshotBundle.write(artifact, bounds, DATA_VERSION, List.of(
+        RegionSnapshotBundle.write(artifact, bounds, dataVersion, List.of(
                 new RegionSnapshotBundle.SourceFile("region/r.-1.-1.mca", source, bytes.length, ControlClient.sha256(source)),
                 new RegionSnapshotBundle.SourceFile("region/c.-32.-32.mcc", sidecar, 3, ControlClient.sha256(sidecar))), CAP);
         return artifact;

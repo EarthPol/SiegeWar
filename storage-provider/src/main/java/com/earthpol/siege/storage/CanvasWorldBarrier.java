@@ -14,7 +14,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.regex.*;
 
-/** Exact Canvas 941 owner-region saves. No native save-all ticket or server-wide player save is used. */
+/** Owner-region saves for the pinned Canvas implementations. */
 public final class CanvasWorldBarrier {
     private CanvasWorldBarrier() { }
     public record Saved(World world,Object handle,long region,long[] chunks,Set<UUID> players) { }
@@ -28,7 +28,10 @@ public final class CanvasWorldBarrier {
         try {
             UUID id=world.getUID();Object handle=call(world,"getHandle");
             if(Bukkit.getWorld(id)!=null||Bukkit.getWorld(world.getName())!=null)throw new IOException("Native unload success still has a registered world");
-            Path root=world.getWorldFolder().toPath().toAbsolutePath().normalize();finishEmptyUnload(handle,root);verifyClosed(handle,root);
+            Path root=world.getWorldFolder().toPath().toAbsolutePath().normalize();
+            // Canvas 1048 finishes empty-world I/O on the shutdown thread before scheduling its callback.
+            if("26.2".equals(Bukkit.getMinecraftVersion()))finishEmptyUnload(handle,root);
+            verifyClosed(handle,root);
             UNLOADED.put(id,new Unloaded(id,root,handle));
         }catch(ReflectiveOperationException error){throw new IOException("Native unload completion could not be certified",unwrap(error));}
     }
