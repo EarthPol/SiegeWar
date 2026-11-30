@@ -67,9 +67,11 @@ final class CoordinatorState implements AutoCloseable {
 
     Protocol.Response handle(ControlAuth.Principal principal, Protocol.Request request) throws IOException {
         if (request.type().equals("CUSTODY_ROUTE")) return custody.route(principal, request);
-        // Only BEGIN reads gameplay assignment/grants. All other phases retain the custody monitor and
-        // durable ownership checks without waiting for an unrelated gameplay-ledger write.
-        if (request.type().startsWith("CUSTODY_") && !request.type().equals("CUSTODY_BEGIN"))
+        // BEGIN checks gameplay grants. Discard checks an immutable closed siege under the same lock.
+        // Other ownership phases do not wait for unrelated gameplay-ledger writes.
+        if (request.type().startsWith("CUSTODY_") && !request.type().equals("CUSTODY_BEGIN")
+                && !request.type().equals("CUSTODY_DISCARD_PREPARE") && !request.type().equals("CUSTODY_DISCARD_COMMIT")
+                && !request.type().equals("CUSTODY_DISCARD_ABORT"))
             return custody.handle(principal, request, null);
         if (List.of("LIST", "GET", "GET_RUNTIME", "GET_ADMISSION", "POLL", "REGIONS").contains(request.type())) {
             if (principal.role() == ControlAuth.Role.PROXY)
@@ -87,6 +89,12 @@ final class CoordinatorState implements AutoCloseable {
     }
 
     private synchronized Protocol.Response mutate(ControlAuth.Principal principal, Protocol.Request request) throws IOException {
+        if (request.type().equals("CUSTODY_DISCARD_PREPARE") || request.type().equals("CUSTODY_DISCARD_COMMIT")
+                || request.type().equals("CUSTODY_DISCARD_ABORT"))
+            return custody.handle(principal, request, id -> {
+                SiegeRecord siege = ledger.sieges.get(id);
+                return siege == null ? null : new CustodyState.SiegeAccess(siege.view(), List.of());
+            });
         if (request.type().equals("CUSTODY_BEGIN")) return custody.handle(principal, request, id -> {
             SiegeRecord siege = ledger.sieges.get(id);
             if (siege == null) return null;

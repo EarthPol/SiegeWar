@@ -37,7 +37,13 @@ function prepare(){
         const configFile=path.join(repo,server==='main'?'towny-bridge':'runtime','src','main','resources','config.yml');
         let config=fs.readFileSync(configFile,'utf8').replaceAll('\r\n','\n').replaceAll('http://127.0.0.1:8081',`http://127.0.0.1:${port(28081)}`);
         config=config.replace('transfers:\n  enabled: false','transfers:\n  enabled: true').replace('poll-seconds: 5','poll-seconds: 1');
-        if(process.env.SIEGE_TEST_REQUIRED_BATTLES){const battles=Number(process.env.SIEGE_TEST_REQUIRED_BATTLES);if(!Number.isSafeInteger(battles)||battles<1)throw Error('Invalid test battle count');config=config.replace('required-battle-sessions: 3',`required-battle-sessions: ${battles}`);}
+        if (process.env.SIEGE_TEST_REQUIRED_BATTLES && server === 'main') {
+            const battles = Number(process.env.SIEGE_TEST_REQUIRED_BATTLES);
+            if (!Number.isSafeInteger(battles) || battles < 1) throw Error('Invalid test battle count');
+            const countSetting = /^([ \t]*required-battle-sessions: )[1-9]\d*$/m;
+            if (!countSetting.test(config)) throw Error('Expected a configured bridge battle count');
+            config = config.replace(countSetting, (_setting, prefix) => prefix + battles);
+        }
         if(server==='worker')config=config.replace('worker:\n  enabled: false','worker:\n  enabled: true');
         else config=config.replace('surround-blocks: 32','surround-blocks: 16');
         write(path.join(dir,'plugins',server==='main'?'SiegeTownyBridge':'SiegeRuntime','config.yml'),config);

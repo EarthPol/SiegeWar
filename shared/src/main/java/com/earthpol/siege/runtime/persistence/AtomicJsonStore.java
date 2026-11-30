@@ -142,6 +142,29 @@ public final class AtomicJsonStore<T> implements AutoCloseable {
         return Files.exists(path, LinkOption.NOFOLLOW_LINKS) ? Optional.of(read(id, path)) : Optional.empty();
     }
 
+    /** Remove only the exact verified current record while holding the store's exclusive lock. */
+    public synchronized void deleteIfMatching(UUID id, T expected) throws IOException {
+        ensureOpen();
+        Path path = recordPath(Objects.requireNonNull(id, "id"));
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Objects.equals(read(id, path), Objects.requireNonNull(expected, "expected")))
+            throw new IOException("State record changed before removal: " + id);
+        Files.delete(path);
+        validatedEnvelopes.remove(id);
+        validatedStamps.remove(id);
+        forcePublication();
+    }
+
+    /** On filesystems that support directory fsync, order an atomic record publication before another store's unlink. */
+    public synchronized void forcePublication() throws IOException {
+        ensureOpen();
+        SafePaths.checkAncestors(directory);
+        if (!directory.getFileSystem().supportedFileAttributeViews().contains("posix")) return;
+        try (var channel = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+    }
+
     public synchronized Map<UUID, T> loadAll() throws IOException {
         ensureOpen();
         Map<UUID, T> states = new LinkedHashMap<>();

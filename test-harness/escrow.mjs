@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {spawn} from 'node:child_process';
 import settings from './settings.cjs';
 const {repo,home,assetHome,port}=settings;
-if(!['.local-network-escrow','.local-network-escrow-fault','.local-network-canvas'].includes(path.basename(home)))throw Error('Escrow qualification requires its own fresh test namespace');
+if(!['.local-network-escrow','.local-network-escrow-fault','.local-network-canvas','.local-network-canvas-discard'].includes(path.basename(home)))throw Error('Escrow qualification requires its own fresh test namespace');
 const require=createRequire(import.meta.url);
 const nbt=require(path.join(assetHome,'npm','node_modules','prismarine-nbt'));
 const secrets=JSON.parse(fs.readFileSync(path.join(home,'secrets.json'),'utf8'));
@@ -19,7 +19,7 @@ const save=()=>fs.writeFileSync(file,JSON.stringify(evidence,null,2));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const worldName=`siege_${evidence.siegeId}`;
 function levelDirectory(backend){const text=fs.readFileSync(path.join(home,backend,'server.properties'),'utf8');const level=/^level-name=(.+)$/m.exec(text)?.[1].trim();if(!level||level.includes('/')||level.includes('\\'))throw Error('Invalid disposable level name');return path.join(home,backend,level);}
-const canvas=path.basename(home)==='.local-network-canvas';
+const canvas=['.local-network-canvas','.local-network-canvas-discard'].includes(path.basename(home));
 const worldDirectory=canvas?path.join(levelDirectory('worker'),'dimensions','minecraft',worldName):path.join(home,'worker',worldName);
 const instanceFile=path.join(home,'worker','plugins','SiegeRuntime','instances',`${evidence.siegeId}.json`);
 function instance(){const envelope=JSON.parse(fs.readFileSync(instanceFile,'utf8'));const payload=Buffer.from(envelope.payload,'base64');assert.equal(crypto.createHash('sha256').update(payload).digest('hex'),envelope.checksum);return JSON.parse(payload);}
@@ -94,10 +94,88 @@ async function deliver(){
     await post(28085,'/disconnect',{player:'SiegeBob'});await sleep(500);await post(28085,'/connect',{player:'SiegeBob'});const reconnected=await active('main','SiegeBob');assert.deepEqual(carried(reconnected),carried(returned));assert.equal(reconnected.totalExperience,returned.totalExperience);const after=await control('CUSTODY_GET',{playerId:returned.uuid});assert.equal(after.ownershipEpoch,owner.ownershipEpoch);assert.equal(after.transfer.transferId,owner.transfer.transferId);assert(!fs.existsSync(worldDirectory));assert.deepEqual((await control('GET')).results,evidence.closed.results);if(path.basename(home)==='.local-network-canvas'){await post(28085,'/connect',{player:'SiegeAlice'});const alice=await active('main','SiegeAlice');assert.deepEqual(carried(alice),carried(setup.returnedAlice));assert.equal(alice.ender[0].id,'SiegeAlice-ender-main-only');evidence.finalAlice=alice;save();}checked('Reconnect retained one inventory and stable completed epoch without recreating discarded items');
 }
 
+async function discard() {
+    assert(evidence.escrowOwner && evidence.closed);
+    const worker = (await post(28082, '/status')).worker;
+    assert.equal(worker.exitCode, 0);
+    assert(!(await post(28083, '/status')).players.includes('SiegeBob'));
+    const playerId = evidence.current.uuid;
+    const {transferId} = evidence.escrowOwner.transfer;
+    const ownershipEpoch = evidence.escrowOwner.ownershipEpoch;
+    const original = await control('CUSTODY_INSPECT', {playerId});
+    assert.equal(original.view.owner.kind, 'ESCROW');
+    assert.equal(original.view.transfer.phase, 'ESCROWED');
+    assert.match(original.payloadFingerprint, /^[a-f0-9]{64}$/);
+
+    const before = await disk('main');
+    assert.equal((before.Inventory ?? []).length, 0);
+    assert((before.EnderItems ?? []).length > 0, 'Test requires actual ender storage to preserve');
+    const payloadPath = path.join(home, 'coordinator', 'data', 'custody-payloads', transferId + '.json');
+    assert(fs.existsSync(payloadPath));
+
+    await command('main', `stb custody discard-prepare ${playerId} ${transferId} ${ownershipEpoch} ${original.payloadFingerprint} Fixture discard`);
+    const waitProof = async label => until(label, async () => {
+        const value = await control('CUSTODY_INSPECT', {playerId});
+        if (!value.plan || value.plan.status !== 'READY') return false;
+        assert.equal(value.plan.proofs[0].journalStage, 'DISCARD_READY');
+        assert.equal(value.plan.proofs[0].payloadFingerprint, original.payloadFingerprint);
+        return value;
+    });
+    const first = await waitProof('Towny proved the exact native offline drain');
+    assert.equal(first.view.owner.kind, 'ESCROW');
+    assert.equal((await control('CUSTODY_ROUTE', {playerId})).allowed, false);
+    assert(fs.existsSync(payloadPath), 'Prepare is nondestructive');
+    await command('main', `stb custody discard-abort ${playerId} ${transferId} ${ownershipEpoch} ${first.plan.planId}`);
+    const aborted = await until('Abort reopened the same untouched escrow', async () => {
+        const value = await control('CUSTODY_INSPECT', {playerId});
+        return value.view.transfer.phase === 'ESCROWED' && value.plan == null ? value : false;
+    });
+    assert.equal(aborted.view.ownershipEpoch, ownershipEpoch);
+    assert.equal(aborted.payloadFingerprint, original.payloadFingerprint);
+    assert(fs.existsSync(payloadPath));
+    assert.equal((await control('CUSTODY_ROUTE', {playerId})).allowed, true);
+    await command('main', `stb custody discard-prepare ${playerId} ${transferId} ${ownershipEpoch} ${original.payloadFingerprint} Fixture discard`);
+    const ready = await waitProof('Towny reobserved the same drain for a new discard plan');
+    assert.notEqual(ready.plan.planId, first.plan.planId);
+    const cmd = `stb custody discard-commit ${playerId} ${transferId} ${ownershipEpoch} ${ready.plan.planId}`;
+    await command('main', cmd);
+
+    const terminal = await until('Audited terminal Towny ownership and exact payload removal', async () => {
+        const value = await control('CUSTODY_GET', {playerId});
+        return value.owner.kind === 'TOWNY' && value.transfer.phase === 'COMPLETE' && !fs.existsSync(payloadPath) ? value : false;
+    });
+    assert.equal(terminal.ownershipEpoch, ownershipEpoch + 1);
+    assert.equal(terminal.transfer.transferId, transferId);
+    assert.equal(terminal.transfer.discard.payloadFingerprint, original.payloadFingerprint);
+    assert(terminal.transfer.payload == null, "Discarded payload cannot be returned by the coordinator");
+    const observed = await disk('main');
+    assert.deepEqual(observed.EnderItems, before.EnderItems);
+    assert.deepEqual(observed.BukkitValues, before.BukkitValues);
+    assert.deepEqual(observed.Pos, before.Pos);
+    assert.equal((observed.Inventory ?? []).length, 0);
+
+    await command('main', cmd);
+    await post(28085, '/connect', {player:'SiegeBob'});
+    const joined = await active('main', 'SiegeBob');
+    assert.equal(carried(joined).length, 0);
+    assert.equal(joined.totalExperience, 0);
+    assert.equal(joined.ender[0].id, 'SiegeBob-ender-main-only');
+    await post(28085, '/disconnect', {player:'SiegeBob'});
+    await until('Discarded owner logged out', async () => !(await post(28083, '/status')).players.includes('SiegeBob'));
+    await post(28085, '/connect', {player:'SiegeBob'});
+    const rejoined = await active('main', 'SiegeBob');
+    assert.equal(carried(rejoined).length, 0);
+    assert.deepEqual(rejoined.ender, joined.ender);
+    assert.equal((await control('CUSTODY_GET', {playerId})).ownershipEpoch, terminal.ownershipEpoch);
+    evidence.discard = {transferId, ownershipEpoch:terminal.ownershipEpoch, payloadPresent:false,
+        nativeReceipt:terminal.transfer.discard.observation.storageReceipt, enderPreserved:true, replayStable:true};
+    checked('Exact offline discard preserved unrelated native Towny state and did not import escrow on reconnect');
+}
+
 async function faultHeld(){
     if(path.basename(home)!=='.local-network-escrow-fault')throw Error('Fault hold check requires the dedicated fault namespace');
     const status=await post(28084,'/status');assert.equal(status.custody.quarantined,true);const owner=await control('CUSTODY_GET',{playerId:evidence.current.uuid});assert.equal(owner.owner.kind,'WORKER');assert.equal(owner.ownershipEpoch,evidence.beforeOwner.ownershipEpoch);assert.equal(crypto.createHash('sha256').update(fs.readFileSync(playerFile('worker'))).digest('hex'),evidence.beforeDiskHash);assert(fs.existsSync(worldDirectory));assert(fs.existsSync(path.join(home,'worker','plugins','SiegeRuntime','storage-checkpoints','FAULT')));checked('Releasing native file denial did not release source custody, change saved items or clear quarantine');
 }
 
-try{const mode=process.argv[2]??'all';if(mode==='stage'||mode==='all')await stage();if(mode==='stage-supplies')await stageSupplies();if(mode==='finish'||mode==='all')await finish();if(mode==='refresh')await refreshBeforeEscrow();if(mode==='escrow'||mode==='all')await escrow();if(mode==='restart'||mode==='all')await restart();if(mode==='deliver'||mode==='all')await deliver();if(mode==='fault-held')await faultHeld();evidence.finishedAt=new Date().toISOString();delete evidence.failure;save();}
+try{const mode=process.argv[2]??'all';if(mode==='stage'||mode==='all')await stage();if(mode==='stage-supplies')await stageSupplies();if(mode==='finish'||mode==='all')await finish();if(mode==='refresh')await refreshBeforeEscrow();if(mode==='escrow'||mode==='all')await escrow();if(mode==='restart'||mode==='all')await restart();if(mode==='deliver'||mode==='all')await deliver();if(mode==='discard')await discard();if(mode==='fault-held')await faultHeld();evidence.finishedAt=new Date().toISOString();delete evidence.failure;save();}
 catch(error){evidence.failure={at:new Date().toISOString(),error:String(error)};save();throw error;}

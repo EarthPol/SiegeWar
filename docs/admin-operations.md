@@ -56,6 +56,21 @@ Commit accepts only the current `READY` plan, exact transfer and unchanged owner
 
 These tools do not clear storage quarantine, rebuild entry equipment, reset a ledger, accept an arbitrary current inventory or discard conflicting proof. If the required evidence cannot be established, the transfer remains held for investigation.
 
+## Discard an offline closure escrow
+
+```text
+/stb custody inspect <player-uuid> raw
+/stb custody discard-prepare <player-uuid> <transfer-uuid> <ownership-epoch> <payload-sha256> <reason...>
+/stb custody inspect <player-uuid>
+/stb custody discard-commit <player-uuid> <transfer-uuid> <ownership-epoch> <plan-uuid>
+```
+
+Discard requires an unstaged closure escrow from its original closed and retired siege assignment. Use the exact fingerprint from inspection. Preparation freezes routing while the Towny backend verifies the offline native save and its prior drained-inventory journal. It never imports the escrow or clears a current Towny inventory. Commit requires the current READY plan, a healthy Towny storage provider, and fresh native proof. Both commands require `siegebridge.admin`.
+
+A completed discard advances ownership to Towny once, keeps the transfer, source receipts and administrator audit, and removes the exact immutable image from the coordinator's live escrow store. Backups and historical source evidence are retained under their existing retention policies. If the coordinator stops between the durable commit and file removal, startup or resending the same discard-commit completes removal. Expired proof can be refreshed with the same discard-prepare parameters. Before commit, `/stb custody discard-abort <player-uuid> <transfer-uuid> <ownership-epoch> <plan-uuid>` restores ordinary delivery of the same escrow at the same epoch. A missing, nonempty, online, or inconsistent Towny save leaves the escrow held for inspection.
+
+Keep discard-aware coordinator and Towny artifacts in any later rollback. Restoring a pre-discard ledger or payload may make the discarded items deliverable again.
+
 ## Plugin API and wire requests
 
 `TownySiegeApi` exposes `cancelSiege`, `inspectCustody`, `prepareCustodyRecovery` and `commitCustodyRecovery`, each taking the administrator sender and the identities shown above. Recovery methods return a compact `RecoveryInspection`; cancellation returns a durable command ID.

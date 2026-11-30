@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {home,assetHome}=require('./settings.cjs');
-if(!['.local-network-canvas','.local-network-scoped','.local-network-bot-live'].includes(path.basename(home)))throw Error('Canvas wire overlay is restricted to the isolated Canvas namespaces');
+if(!['.local-network-canvas','.local-network-canvas-discard','.local-network-scoped','.local-network-bot-live'].includes(path.basename(home)))throw Error('Canvas wire overlay is restricted to the isolated Canvas namespaces');
 const root=path.join(assetHome,'protocol-776');
 const pinned={
     'protocol.json':'6616b2df2bb8cb3ed520d55aba835115ae2258099409d97c6c559105e8d120d7',

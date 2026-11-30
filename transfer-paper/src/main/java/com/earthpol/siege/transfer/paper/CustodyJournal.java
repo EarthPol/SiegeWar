@@ -7,12 +7,14 @@ import com.earthpol.siege.runtime.persistence.AtomicJsonStore;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /** Local write-ahead images. An import receipt never authorizes replay over a later active inventory. */
 public final class CustodyJournal implements AutoCloseable {
-    public enum Stage { EXPORT_INTENT, EXPORTED, IMPORT_INTENT, STAGED, ACTIVATED, RELEASED, DEATH_INTENT, DEATH_SAVED, EXPORT_READY, IMPORT_READY }
+    public enum Stage { EXPORT_INTENT, EXPORTED, IMPORT_INTENT, STAGED, ACTIVATED, RELEASED, DEATH_INTENT, DEATH_SAVED,
+        EXPORT_READY, IMPORT_READY, DISCARD_READY }
     public record Entry(UUID playerId, UUID transferId, Stage stage, Custody.Payload before,
                         Custody.Payload payload, String fingerprint, String receipt, UUID deathId,
                         Map<DurabilityAdapter.Boundary,String> durability, Custody.Payload after) {}
@@ -69,6 +71,61 @@ public final class CustodyJournal implements AutoCloseable {
         entries.put(player, entry);
         return entry;
     }
+    /** Persist a fresh native observation without recording or importing the discarded inventory. */
+    synchronized Entry observeDiscard(UUID player, UUID transfer, Entry baseline, Custody.Payload current,
+                                      String storageReceipt) throws IOException {
+        if (!Objects.equals(entries.get(player), baseline) || baseline == null || !baseline.playerId().equals(player)
+                || !PlayerCodec.emptyCarried(current) || storageReceipt == null || storageReceipt.isBlank()
+                || storageReceipt.length() > 256)
+            throw new IOException("Escrow discard lost its exact empty Towny baseline or checkpoint");
+        if (baseline.transferId().equals(transfer)) {
+            if (baseline.stage() != Stage.DISCARD_READY || !current.equals(baseline.after())
+                    || !baseline.durability().containsKey(DurabilityAdapter.Boundary.RECOVERY_OBSERVED))
+                throw new IOException("The existing discard journal does not match the unchanged inventory");
+            // Keep the first journal receipt stable while administrators refresh expiring observations.
+            return baseline;
+        }
+        if (baseline.stage() != Stage.RELEASED || !baseline.durability().containsKey(DurabilityAdapter.Boundary.SOURCE_DRAINED)
+                || !PlayerCodec.emptyCarried(baseline.after()))
+            throw new IOException("The Towny journal is not the exact previously drained source");
+        var previousObservation = history.load(transfer);
+        if (previousObservation.isPresent()) {
+            Entry interrupted = previousObservation.orElseThrow();
+            if (!interrupted.playerId().equals(player) || !interrupted.transferId().equals(transfer)
+                    || interrupted.stage() != Stage.DISCARD_READY || interrupted.payload() != null
+                    || !current.equals(interrupted.after())
+                    || !interrupted.durability().containsKey(DurabilityAdapter.Boundary.RECOVERY_OBSERVED))
+                throw new IOException("The closure already has conflicting historical inventory evidence");
+            return interrupted;
+        }
+        var proof = Map.of(DurabilityAdapter.Boundary.RECOVERY_OBSERVED, storageReceipt);
+        String receipt = discardReceipt(player, transfer, current, baseline, storageReceipt);
+        Entry ready = new Entry(player, transfer, Stage.DISCARD_READY, current, null, null, receipt, null, proof, current);
+        // A prepared discard may still be aborted. Keep the canonical RELEASED journal until terminal commit.
+        history.save(transfer, ready);
+        return ready;
+    }
+
+    synchronized Entry publishDiscard(Entry baseline, Entry witnessed) throws IOException {
+        if (baseline == null || baseline.stage() != Stage.RELEASED
+                || !Objects.equals(entries.get(baseline.playerId()), baseline)
+                || !baseline.playerId().equals(witnessed.playerId()) || baseline.transferId().equals(witnessed.transferId())
+                || !baseline.durability().containsKey(DurabilityAdapter.Boundary.SOURCE_DRAINED)
+                || !PlayerCodec.emptyCarried(baseline.after()) || witnessed.stage() != Stage.DISCARD_READY
+                || !witnessed.receipt().equals(discardReceipt(witnessed.playerId(), witnessed.transferId(),
+                        witnessed.after(), baseline, witnessed.durability().get(DurabilityAdapter.Boundary.RECOVERY_OBSERVED))))
+            throw new IOException("The committed discard does not match the prior Towny journal");
+        store.save(witnessed.playerId(), witnessed);
+        entries.put(witnessed.playerId(), witnessed);
+        return witnessed;
+    }
+
+    private static String discardReceipt(UUID player, UUID transfer, Custody.Payload current, Entry baseline,
+                                         String storageReceipt) {
+        return Protocol.fingerprint(java.util.List.of(player, transfer, Stage.DISCARD_READY,
+                Protocol.fingerprint(current), baseline.receipt(), storageReceipt));
+    }
+
     public synchronized Entry acknowledge(UUID player,UUID transfer,DurabilityAdapter.Boundary boundary,String evidence) throws IOException {
         Entry entry=entries.get(player);
         if(entry==null || !entry.transferId().equals(transfer))throw new IOException("Durability receipt has no current transfer");
@@ -108,7 +165,8 @@ public final class CustodyJournal implements AutoCloseable {
         return true;
     }
     public boolean settled() {
-        return entries.values().stream().allMatch(e -> e.stage() == Stage.ACTIVATED || e.stage() == Stage.RELEASED);
+        return entries.values().stream().allMatch(e -> e.stage() == Stage.ACTIVATED || e.stage() == Stage.RELEASED
+                || e.stage() == Stage.DISCARD_READY && e.durability().containsKey(DurabilityAdapter.Boundary.RECOVERY_OBSERVED));
     }
     @Override public void close() throws IOException {try{store.close();}finally{history.close();}}
 }

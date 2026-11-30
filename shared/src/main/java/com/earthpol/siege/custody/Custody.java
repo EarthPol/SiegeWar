@@ -88,7 +88,14 @@ public final class Custody {
     }
     public record Transfer(UUID transferId, UUID playerId, UUID siegeId, Reason reason, UUID deathId,
                            Backend source, Backend destination, long sourceEpoch, long destinationEpoch,
-                           Phase phase, Payload payload, Map<Phase, String> receipts, long createdAtMillis, String error) {
+                           Phase phase, Payload payload, Map<Phase, String> receipts, long createdAtMillis, String error,
+                           DiscardAudit discard) {
+        public Transfer(UUID transferId, UUID playerId, UUID siegeId, Reason reason, UUID deathId, Backend source,
+                        Backend destination, long sourceEpoch, long destinationEpoch, Phase phase, Payload payload,
+                        Map<Phase, String> receipts, long createdAtMillis, String error) {
+            this(transferId, playerId, siegeId, reason, deathId, source, destination, sourceEpoch, destinationEpoch,
+                    phase, payload, receipts, createdAtMillis, error, null);
+        }
         public Transfer {
             Objects.requireNonNull(transferId); Objects.requireNonNull(playerId); Objects.requireNonNull(siegeId);
             Objects.requireNonNull(reason); Objects.requireNonNull(source); Objects.requireNonNull(destination);
@@ -110,6 +117,31 @@ public final class Custody {
         public RecoveryCommit { Objects.requireNonNull(playerId);Objects.requireNonNull(transferId);Objects.requireNonNull(planId);
             if(expectedOwnershipEpoch<0)throw new IllegalArgumentException("Invalid recovery ownership epoch"); }
     }
+    public record DiscardRequest(UUID playerId, UUID transferId, long expectedOwnershipEpoch,
+                                 String payloadFingerprint, String reason) {
+        public DiscardRequest {
+            Objects.requireNonNull(playerId);
+            Objects.requireNonNull(transferId);
+            if (expectedOwnershipEpoch < 0 || payloadFingerprint == null || !payloadFingerprint.matches("[a-f0-9]{64}")
+                    || reason == null || reason.isBlank() || reason.length() > 300)
+                throw new IllegalArgumentException("Discard requires an exact escrow fingerprint and administrator reason");
+        }
+    }
+    public record DiscardAbort(RecoveryPlan plan, RecoveryAudit abortedBy) { }
+
+    /** Terminal closure disposition. Contains evidence digests and audit identities, never item bytes. */
+    public record DiscardAudit(UUID planId, String payloadFingerprint, String reason, RecoveryProof observation,
+                               RecoveryAudit requestedBy, RecoveryAudit committedBy) {
+        public DiscardAudit {
+            Objects.requireNonNull(requestedBy);
+            Objects.requireNonNull(committedBy);
+            if (planId == null || payloadFingerprint == null || !payloadFingerprint.matches("[a-f0-9]{64}")
+                    || reason == null || reason.isBlank() || observation == null || !observation.ready()
+                    || !planId.equals(observation.planId()) || !payloadFingerprint.equals(observation.payloadFingerprint())
+                    || !"DISCARD_READY".equals(observation.journalStage()) || !Backend.towny().equals(observation.backend()))
+                throw new IllegalArgumentException("Incomplete escrow discard audit");
+        }
+    }
     /** Backend-authenticated exact journal/image observation; it never contains item bytes. */
     public record RecoveryProof(UUID planId,UUID playerId,UUID transferId,long ownershipEpoch,Backend backend,
                                 boolean ready,String journalStage,String journalReceipt,String storageReceipt,
@@ -124,7 +156,14 @@ public final class Custody {
     }
     public record RecoveryPlan(UUID planId,UUID playerId,UUID transferId,long ownershipEpoch,Phase resumePhase,
                                List<Backend> requiredBackends,List<RecoveryProof> proofs,RecoveryStatus status,
-                               String message,long createdAtMillis,RecoveryAudit requestedBy,RecoveryAudit committedBy) {
+                               String message,long createdAtMillis,RecoveryAudit requestedBy,RecoveryAudit committedBy,
+                               String discardReason) {
+        public RecoveryPlan(UUID planId, UUID playerId, UUID transferId, long ownershipEpoch, Phase resumePhase,
+                            List<Backend> requiredBackends, List<RecoveryProof> proofs, RecoveryStatus status,
+                            String message, long createdAtMillis, RecoveryAudit requestedBy, RecoveryAudit committedBy) {
+            this(planId, playerId, transferId, ownershipEpoch, resumePhase, requiredBackends, proofs, status,
+                    message, createdAtMillis, requestedBy, committedBy, null);
+        }
         public RecoveryPlan(UUID planId,UUID playerId,UUID transferId,long ownershipEpoch,Phase resumePhase,
                             List<Backend> requiredBackends,List<RecoveryProof> proofs,RecoveryStatus status,String message,long createdAtMillis) {
             this(planId,playerId,transferId,ownershipEpoch,resumePhase,requiredBackends,proofs,status,message,createdAtMillis,null,null);

@@ -1484,7 +1484,8 @@ public final class TownyBridgePlugin extends JavaPlugin implements TownySiegeApi
                     });
                 }
                 case "custody" -> {
-                    if(args.length>1 && Set.of("inspect","prepare","commit").contains(args[1].toLowerCase(java.util.Locale.ROOT))) {
+                    if(args.length>1 && Set.of("inspect","prepare","commit","discard-prepare","discard-commit","discard-abort")
+                            .contains(args[1].toLowerCase(java.util.Locale.ROOT))) {
                         custodyCommand(sender,args);break;
                     }
                     UUID id = sender instanceof Player player ? player.getUniqueId() : null;
@@ -1693,8 +1694,12 @@ public final class TownyBridgePlugin extends JavaPlugin implements TownySiegeApi
             if (args.length == 4) values.addAll(List.of("60", "300", "600", "1800"));
             if (args.length >= 5) values.addAll(completionPlayers().stream().filter(name -> java.util.Arrays.stream(args, 4, args.length - 1).noneMatch(name::equalsIgnoreCase)).toList());
         } else if (operation.equals("custody") && administrator) {
-            if (args.length == 2) { values.addAll(List.of("inspect", "prepare", "commit")); values.addAll(completionNames.players()); }
-            if (args.length == 3 && Set.of("inspect", "prepare", "commit").contains(args[1].toLowerCase(java.util.Locale.ROOT))) values.addAll(completionNames.players());
+            if (args.length == 2) {
+                values.addAll(List.of("inspect", "prepare", "commit", "discard-prepare", "discard-commit", "discard-abort"));
+                values.addAll(completionNames.players());
+            }
+            if (args.length == 3 && Set.of("inspect", "prepare", "commit", "discard-prepare", "discard-commit", "discard-abort")
+                    .contains(args[1].toLowerCase(java.util.Locale.ROOT))) values.addAll(completionNames.players());
             if (args.length == 4 && args[1].equalsIgnoreCase("inspect")) values.add("raw");
             if (args.length >= 4 && Set.of("prepare", "commit").contains(args[1].toLowerCase(java.util.Locale.ROOT))) {
                 try {
@@ -1737,6 +1742,21 @@ public final class TownyBridgePlugin extends JavaPlugin implements TownySiegeApi
                 if(args.length!=6)throw new IllegalArgumentException("/stb custody commit <player> <transfer> <ownership-epoch> <plan>");
                 result=commitCustodyRecovery(sender,player,UUID.fromString(args[3]),Long.parseLong(args[4]),UUID.fromString(args[5]));
             }
+            case "discard-prepare" -> {
+                if (args.length < 7)
+                    throw new IllegalArgumentException("/stb custody discard-prepare <player> <transfer> <epoch> <sha256> <reason...>");
+                var discard = new Custody.DiscardRequest(player, UUID.fromString(args[3]), Long.parseLong(args[4]),
+                        args[5], String.join(" ", java.util.Arrays.copyOfRange(args, 6, args.length)));
+                result = recoveryControl(sender, "CUSTODY_DISCARD_PREPARE", discard);
+            }
+            case "discard-commit", "discard-abort" -> {
+                if (args.length != 6)
+                    throw new IllegalArgumentException("/stb custody " + args[1] + " <player> <transfer> <epoch> <plan>");
+                var discard = new Custody.RecoveryCommit(player, UUID.fromString(args[3]), Long.parseLong(args[4]),
+                        UUID.fromString(args[5]));
+                result = recoveryControl(sender, args[1].equalsIgnoreCase("discard-abort")
+                        ? "CUSTODY_DISCARD_ABORT" : "CUSTODY_DISCARD_COMMIT", discard);
+            }
             default -> throw new IllegalArgumentException("Unknown custody operation");
         }
         result.whenComplete((inspection,error) -> onSender(sender,() -> {
@@ -1760,17 +1780,30 @@ public final class TownyBridgePlugin extends JavaPlugin implements TownySiegeApi
             sender.sendMessage(Component.text("Transfer: " + BridgeCommandUi.readable(transfer.phase()) + " · " + transfer.transferId(), NamedTextColor.GRAY)
                     .append(Component.space()).append(BridgeCommandUi.copy(transfer.transferId())));
             if (transfer.error() != null && !transfer.error().isBlank()) sender.sendMessage(BridgeCommandUi.error(transfer.error()));
-            if (inspection.heldPhase() != null) sender.sendMessage(BridgeCommandUi.suggest("Prepare recovery", "/stb custody prepare " + player + " "
+            if (transfer.discard() != null) sender.sendMessage(Component.text("Escrow contents discarded.", NamedTextColor.GREEN));
+            if (inspection.heldPhase() != null && (inspection.plan() == null || inspection.plan().discardReason() == null))
+                sender.sendMessage(BridgeCommandUi.suggest("Prepare recovery", "/stb custody prepare " + player + " "
                     + transfer.transferId() + " " + view.ownershipEpoch(), "Request verification of the saved inventory image; review before sending"));
         }
         if (inspection.plan() != null) {
             var plan = inspection.plan();
-            sender.sendMessage(Component.text("Recovery: " + BridgeCommandUi.readable(plan.status()) + " · " + plan.message(),
+            sender.sendMessage(Component.text((plan.discardReason() == null ? "Recovery: " : "Discard: ")
+                            + BridgeCommandUi.readable(plan.status()) + " · " + plan.message(),
                     plan.status() == Custody.RecoveryStatus.READY || plan.status() == Custody.RecoveryStatus.COMMITTED ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
             for (var proof : plan.proofs()) sender.sendMessage(Component.text("  " + BridgeCommandUi.readable(proof.backend().kind()) + ": "
                     + (proof.ready() ? "verified" : "waiting") + " · " + proof.message(), proof.ready() ? NamedTextColor.GREEN : NamedTextColor.GRAY));
-            if (plan.status() == Custody.RecoveryStatus.READY) sender.sendMessage(BridgeCommandUi.suggest("Commit verified recovery", "/stb custody commit " + player
-                    + " " + plan.transferId() + " " + plan.ownershipEpoch() + " " + plan.planId(), "Review and send. The coordinator rechecks the exact transfer, epoch and storage proofs."));
+            if (plan.discardReason() != null && plan.status() != Custody.RecoveryStatus.COMMITTED)
+                sender.sendMessage(BridgeCommandUi.suggest("Abort discard",
+                        "/stb custody discard-abort " + player + " " + plan.transferId() + " "
+                                + plan.ownershipEpoch() + " " + plan.planId(),
+                        "Resume ordinary escrow delivery without changing inventory"));
+            if (plan.status() == Custody.RecoveryStatus.READY) {
+                boolean discard = plan.discardReason() != null;
+                sender.sendMessage(BridgeCommandUi.suggest(discard ? "Commit verified discard" : "Commit verified recovery",
+                        (discard ? "/stb custody discard-commit " : "/stb custody commit ") + player
+                                + " " + plan.transferId() + " " + plan.ownershipEpoch() + " " + plan.planId(),
+                        "Review and send. The coordinator rechecks the exact transfer, epoch and storage proofs."));
+            }
         }
     }
 

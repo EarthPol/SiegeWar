@@ -318,6 +318,17 @@ public final class PaperCustody implements AutoCloseable {
         if(transfer!=null && transfer.phase()==Custody.Phase.RECONCILIATION_REQUIRED){freeze(player);return;}
         try {
             var local=journal.get(view.playerId()).orElse(null);
+            if (transfer != null && transfer.discard() != null && ours(view.owner())
+                    && (local == null || local.stage() != CustodyJournal.Stage.DISCARD_READY)) {
+                freeze(player);
+                var baseline = local;
+                if (BackendScheduler.regionized()) {
+                    awaitPlayer(player, view, () -> journalIo.submit(() -> publishDiscard(view, baseline)),
+                            saved -> process(view));
+                    return;
+                }
+                local = publishDiscard(view, baseline);
+            }
             if(recoveryProof!=null && !recoveryChecked.contains(view.playerId())) {
                 if(local==null) {
                     if(settings.kind()==Custody.Kind.WORKER && transfer!=null && ours(transfer.destination())) {
@@ -744,12 +755,21 @@ public final class PaperCustody implements AutoCloseable {
         if(!entry.transferId().equals(transfer.transferId()))throw new IOException("Local image belongs to another transfer");
         return entry;
     }
+    private CustodyJournal.Entry publishDiscard(Custody.View view, CustodyJournal.Entry baseline) throws IOException {
+        var witness = journal.history(view.transfer().transferId())
+                .orElseThrow(() -> new IOException("The committed discard's native journal is missing"));
+        EscrowDiscard.verifyTerminal(witness, view, Custody.Backend.towny());
+        return journal.publishDiscard(baseline, witness);
+    }
+
     private void activate(Player player,Custody.View view) throws IOException {
         if(settings.kind()==Custody.Kind.WORKER && durability==null){freeze(player);return;}
         Custody.Transfer transfer=view.transfer();
         if(transfer!=null) {
             var entry=requiredEntry(player,transfer);
-            if(entry.stage()!=CustodyJournal.Stage.ACTIVATED)throw new IOException("Coordinator ownership has no durable local activation receipt");
+            if (transfer.discard() != null) EscrowDiscard.verifyTerminal(entry, view, Custody.Backend.towny());
+            else if (entry.stage() != CustodyJournal.Stage.ACTIVATED)
+                throw new IOException("Coordinator ownership has no durable local activation receipt");
         }
         if(settings.kind()==Custody.Kind.WORKER && closingSieges.contains(view.owner().siegeId())) {
             freeze(player);
@@ -828,6 +848,17 @@ public final class PaperCustody implements AutoCloseable {
                 && !Objects.equals(deathId(player).orElse(null),entry.deathId()))
             throw new IOException("Recovered post-respawn inventory has no matching unique death stamp");
     }
+    private RecoveryObservation.Verified verifyDiscardObservation(Custody.RecoveryPlan plan, Custody.View view,
+            Custody.Backend backend, CustodyJournal.Entry entry, Custody.Payload current, boolean offline,
+            boolean hasImportStamp, String importStamp, boolean hasDeathStamp) throws IOException {
+        EscrowDiscard.verifyObservation(plan, view, backend, entry, current, offline);
+        if (hasDeathStamp || hasImportStamp && importStamp == null)
+            throw new IOException("Towny save has an unresolved or malformed custody marker");
+        UUID imported = UnstagedRecovery.importedTransfer(importStamp);
+        EscrowDiscard.verifyOldImport(view, importStamp, imported == null ? null : journal.history(imported).orElse(null));
+        return new RecoveryObservation.Verified("DISCARD_READY", current, false);
+    }
+
     private CompletionStage<RegionObservation> prepareObservation(Custody.RecoveryPlan plan,Custody.View view,Custody.Backend backend,
                                                                   Player player,DurabilityAdapter.OfflinePlayer lease)throws IOException {
         if(lease==null){freeze(player);player.closeInventory();}
@@ -842,6 +873,11 @@ public final class PaperCustody implements AutoCloseable {
         boolean coldCovered=recoveryProof!=null && recoveryProof.boundary()==DurabilityAdapter.Boundary.CLEAN_SHUTDOWN && durability.recoveryCovers(plan.playerId());
         if(view.transfer().payload()!=null)codec.validate(view.transfer().payload());
         CompletionStage<RegionObservation> prepared=journalIo.submit(()-> {
+            if (plan.discardReason() != null) {
+                var verified = verifyDiscardObservation(plan, view, backend, local, current, lease != null,
+                        !noImportStamp, importStamp, !noDeathStamp);
+                return new RegionObservation(player, true, lease, local, verified, current);
+            }
             var entry=local;RecoveryObservation.Verified verified;
             boolean returning=entry!=null && backend.equals(view.transfer().destination()) && backend.kind()==Custody.Kind.WORKER
                     && view.transfer().reason()==Custody.Reason.ENTRY && (entry.stage()==CustodyJournal.Stage.RELEASED
@@ -913,8 +949,12 @@ public final class PaperCustody implements AutoCloseable {
                 return captured.thenCompose(after->journalIo.submit(()-> {
                     if(context.verified().sourceBefore())journal.acknowledge(plan.playerId(),plan.transferId(),DurabilityAdapter.Boundary.SOURCE_BEFORE,receipt);
                     var entry=context.verified().retryExport()?journal.retryUnstartedExport(plan.playerId(),plan.transferId(),context.current()):context.entry();
-                    if(entry.stage()==CustodyJournal.Stage.IMPORT_READY && !entry.durability().containsKey(DurabilityAdapter.Boundary.RECOVERY_OBSERVED))
-                        entry=journal.acknowledge(plan.playerId(),plan.transferId(),DurabilityAdapter.Boundary.RECOVERY_OBSERVED,receipt);
+                    if (plan.discardReason() != null) {
+                        entry = journal.observeDiscard(plan.playerId(), plan.transferId(), entry, after, receipt);
+                    } else if (entry.stage() == CustodyJournal.Stage.IMPORT_READY
+                            && !entry.durability().containsKey(DurabilityAdapter.Boundary.RECOVERY_OBSERVED)) {
+                        entry = journal.acknowledge(plan.playerId(), plan.transferId(), DurabilityAdapter.Boundary.RECOVERY_OBSERVED, receipt);
+                    }
                     return new Custody.RecoveryProof(plan.planId(),plan.playerId(),plan.transferId(),plan.ownershipEpoch(),backend,true,context.verified().stage(),entry.receipt(),receipt,
                             Protocol.fingerprint(context.verified().expected()),Protocol.fingerprint(after),view.transfer().payload()==null?null:Protocol.fingerprint(view.transfer().payload()),
                             "Recorded inventory and positive Canvas storage checkpoint agree",System.currentTimeMillis());
@@ -943,9 +983,14 @@ public final class PaperCustody implements AutoCloseable {
                                                   Player player,boolean offline)throws IOException {
         var entry=journal.get(plan.playerId()).orElse(null);
         var current=offline?codec.captureOffline(player):codec.capture(player);
-        var verified=RecoveryObservation.verify(entry,plan,view,backend,current);
+        boolean discard = plan.discardReason() != null;
+        var verified = discard ? verifyDiscardObservation(plan, view, backend, entry, current, offline,
+                player.getPersistentDataContainer().has(receiptKey),
+                player.getPersistentDataContainer().get(receiptKey, PersistentDataType.STRING),
+                player.getPersistentDataContainer().has(deathKey))
+                : RecoveryObservation.verify(entry, plan, view, backend, current);
         if(view.transfer().payload()!=null)codec.validate(view.transfer().payload());
-        if(entry.transferId().equals(plan.transferId()) && !backend.equals(view.transfer().source())) {
+        if(!discard && entry.transferId().equals(plan.transferId()) && !backend.equals(view.transfer().source())) {
             String stamp=player.getPersistentDataContainer().get(receiptKey,PersistentDataType.STRING);
             if(!Objects.equals(stamp,plan.transferId()+":"+entry.fingerprint()))throw new IOException("Saved destination inventory stamp is missing");
         }
@@ -956,7 +1001,8 @@ public final class PaperCustody implements AutoCloseable {
         }catch(IOException|RuntimeException error){quarantine("Recovery storage checkpoint failed; backend remains quarantined.");throw error;}
         var after=offline?codec.captureOffline(player):codec.capture(player);
         if(!Protocol.fingerprint(current).equals(Protocol.fingerprint(after)))throw new IOException("Inventory changed during recovery storage observation");
-        if(verified.retryExport())entry=journal.retryUnstartedExport(plan.playerId(),plan.transferId(),current);
+        if (discard) entry = journal.observeDiscard(plan.playerId(), plan.transferId(), entry, after, receipt);
+        else if (verified.retryExport()) entry = journal.retryUnstartedExport(plan.playerId(), plan.transferId(), current);
         recoveryChecked.add(plan.playerId());recoveryImages.remove(plan.playerId());
         return new Custody.RecoveryProof(plan.planId(),plan.playerId(),plan.transferId(),plan.ownershipEpoch(),backend,true,
                 verified.stage(),entry.receipt(),receipt,Protocol.fingerprint(verified.expected()),Protocol.fingerprint(after),
