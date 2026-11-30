@@ -107,6 +107,103 @@ class CustodyRecoveryTest {
             assertThrows(java.io.IOException.class,()->call(MAIN,"CUSTODY_RECOVERY_COMMIT",new Custody.RecoveryCommit(player,closure,2,plan.planId())));
         }
     }
+    @Test void discardNeedsClosedAssignmentAndFreshOfflineProofAndRemovesOnlyItsPayload() throws Exception {
+        UUID closure;
+        byte[] original;
+        Path payloadFile;
+        Path retainedFile;
+        Custody.RecoveryCommit commit;
+        try (var opened = new CustodyState(config())) {
+            state = opened;
+            closure = escrow();
+            payloadFile = directory.resolve("custody-payloads").resolve(closure + ".json");
+            try (var payloads = Files.list(payloadFile.getParent())) {
+                retainedFile = payloads.filter(path -> path.getFileName().toString().endsWith(".json") && !path.equals(payloadFile))
+                        .findFirst().orElseThrow();
+            }
+            original = Files.readAllBytes(payloadFile);
+            var request = new Custody.DiscardRequest(player, closure, 2, Protocol.fingerprint(loot), "Authorized escrow discard");
+            assertEquals("CONFLICT", call(MAIN, "CUSTODY_DISCARD_PREPARE", request).code(), "Source siege must be closed");
+            lifecycle = Protocol.Lifecycle.CLOSED;
+            var wrong = new Custody.DiscardRequest(player, closure, 2, "c".repeat(64), request.reason());
+            assertEquals("CONFLICT", call(MAIN, "CUSTODY_DISCARD_PREPARE", wrong).code());
+            assertEquals("FORBIDDEN", call(WORKER, "CUSTODY_DISCARD_PREPARE", request).code());
+            var prepared = call(MAIN, "CUSTODY_DISCARD_PREPARE", request);
+            assertTrue(prepared.accepted(), prepared.message());
+            var plan = inspect().plan();
+            assertEquals(request.reason(), plan.discardReason());
+            assertEquals(ADMIN.id(), plan.requestedBy().actorId());
+            assertEquals(Custody.Backend.escrow(worker), inspect().view().owner());
+            assertFalse(Protocol.read(call(MAIN, "CUSTODY_ROUTE", new Custody.Player(player)), Custody.Route.class).allowed());
+            commit = new Custody.RecoveryCommit(player, closure, 2, plan.planId());
+            assertEquals("UNPROVEN", call(MAIN, "CUSTODY_DISCARD_COMMIT", commit).code());
+            assertEquals("STALE", call(MAIN, "CUSTODY_RECOVERY_COMMIT", commit).code());
+            var attempt = new Custody.Advance(closure, player, 2, Custody.Phase.DESTINATION_STAGED, "old", null);
+            assertEquals("RECONCILIATION_REQUIRED", call(MAIN, "CUSTODY_ADVANCE", attempt).code());
+            assertEquals("UNPROVEN", call(MAIN, "CUSTODY_RECOVERY_PROVE", proof(plan, "UNSTAGED", "b".repeat(64))).code());
+            assertEquals("UNPROVEN", call(MAIN, "CUSTODY_RECOVERY_PROVE", proof(plan, "DISCARD_READY", "c".repeat(64))).code());
+            assertTrue(call(MAIN, "CUSTODY_RECOVERY_PROVE", proof(plan, "DISCARD_READY", "b".repeat(64))).accepted());
+            assertEquals(Custody.RecoveryStatus.READY, inspect().plan().status());
+            capability(MAIN, false);
+            assertEquals("UNAVAILABLE", call(MAIN, "CUSTODY_DISCARD_COMMIT", commit).code());
+            assertTrue(Files.exists(payloadFile), "No payload deletion before durable commit");
+            capability(MAIN, true);
+            var committed = call(MAIN, "CUSTODY_DISCARD_COMMIT", commit);
+            assertTrue(committed.accepted(), committed.message());
+            var result = inspect();
+            assertEquals(Custody.Backend.towny(), result.view().owner());
+            assertEquals(3, result.view().ownershipEpoch());
+            assertEquals(Custody.Phase.COMPLETE, result.view().transfer().phase());
+            assertEquals(Protocol.fingerprint(loot), result.view().transfer().discard().payloadFingerprint());
+            assertEquals(ADMIN.id(), result.view().transfer().discard().committedBy().actorId());
+            assertTrue(result.view().transfer().receipts().containsKey(Custody.Phase.ESCROWED));
+            assertFalse(result.view().transfer().receipts().containsKey(Custody.Phase.DESTINATION_STAGED));
+            var view = call(MAIN, "CUSTODY_GET", new Custody.Player(player));
+            assertNull(Protocol.read(view, Custody.View.class).transfer().payload());
+            assertFalse(Protocol.JSON.toJson(view).contains("itemsBase64"));
+            assertFalse(Files.exists(payloadFile));
+            assertTrue(Files.exists(retainedFile));
+            assertTrue(Protocol.read(call(MAIN, "CUSTODY_ROUTE", new Custody.Player(player)), Custody.Route.class).allowed());
+            assertEquals("DISCARDED", call(MAIN, "CUSTODY_ADVANCE", attempt).code());
+            assertTrue(call(MAIN, "CUSTODY_DISCARD_COMMIT", commit).accepted(), "Idempotent on exact plan and original epoch");
+        }
+
+        // Recreate only the original exact escrow file to model interruption after ledger publication and before unlink.
+        Files.write(payloadFile, original);
+        try (var reopened = new CustodyState(config())) {
+            state = reopened;
+            assertFalse(Files.exists(payloadFile));
+            assertTrue(Files.exists(retainedFile));
+            assertEquals(3, inspect().view().ownershipEpoch());
+            assertEquals(closure, inspect().view().transfer().transferId());
+            assertTrue(call(MAIN, "CUSTODY_DISCARD_COMMIT", commit).accepted());
+        }
+    }
+
+    @Test void discardAbortResumesOriginalUntouchedEscrowAndRejectsOldProofs() throws Exception {
+        try (var opened = new CustodyState(config())) {
+            state = opened;
+            UUID closure = escrow();
+            lifecycle = Protocol.Lifecycle.CLOSED;
+            var exact = new Custody.DiscardRequest(player, closure, 2, Protocol.fingerprint(loot), "Authorized discard");
+            assertTrue(call(MAIN, "CUSTODY_DISCARD_PREPARE", exact).accepted());
+            var plan = inspect().plan();
+            var observation = proof(plan, "DISCARD_READY", "b".repeat(64));
+            assertTrue(call(MAIN, "CUSTODY_RECOVERY_PROVE", observation).accepted());
+            var command = new Custody.RecoveryCommit(player, closure, 2, plan.planId());
+            assertTrue(call(MAIN, "CUSTODY_DISCARD_ABORT", command).accepted());
+            assertTrue(call(MAIN, "CUSTODY_DISCARD_ABORT", command).accepted());
+            assertEquals(Custody.Phase.ESCROWED, inspect().view().transfer().phase());
+            assertEquals(Custody.Backend.escrow(worker), inspect().view().owner());
+            assertEquals(2, inspect().view().ownershipEpoch());
+            assertEquals(loot, Protocol.read(call(MAIN, "CUSTODY_GET", new Custody.Player(player)), Custody.View.class)
+                    .transfer().payload());
+            assertEquals("STALE", call(MAIN, "CUSTODY_RECOVERY_PROVE", observation).code());
+            assertEquals("UNPROVEN", call(MAIN, "CUSTODY_DISCARD_COMMIT", command).code());
+            assertTrue(Protocol.read(call(MAIN, "CUSTODY_ROUTE", new Custody.Player(player)), Custody.Route.class).allowed());
+        }
+    }
+
     @Test void aNewHoldInvalidatesEveryProofAndCommitFromThePreviousPlan()throws Exception {
         try(var opened=new CustodyState(config())) {
             state=opened;UUID closure=escrow();assertTrue(call(MAIN,"CUSTODY_RECOVERY_PREPARE",new Custody.RecoveryRequest(player,closure,2)).accepted());var prior=inspect().plan();

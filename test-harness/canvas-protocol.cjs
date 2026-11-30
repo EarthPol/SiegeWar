@@ -7,7 +7,7 @@ const {home,assetHome}=require('./settings.cjs');
 const minecraftVersion=process.env.SIEGE_TEST_MINECRAFT_VERSION??'26.2';
 const profile=require('./canvas-pins.json')[minecraftVersion];
 if(!profile)throw Error('Unsupported Canvas wire profile');
-const namespaces=minecraftVersion==='26.2'?[profile.namespace,'.local-network-scoped','.local-network-bot-live']:[profile.namespace];
+const namespaces=minecraftVersion==='26.2'?[profile.namespace,'.local-network-canvas-discard','.local-network-scoped','.local-network-bot-live']:[profile.namespace];
 if(!namespaces.includes(path.basename(home)))throw Error('Canvas wire overlay is restricted to the isolated Canvas namespaces');
 const root=path.join(assetHome,`protocol-${profile.protocol}`);
 const pinned=profile.schemaHashes;

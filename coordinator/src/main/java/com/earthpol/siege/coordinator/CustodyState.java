@@ -50,14 +50,26 @@ final class CustodyState implements AutoCloseable {
             if (ledger.players == null || ledger.transfers == null || ledger.deaths == null)
                 throw new IOException("Custody ledger is incomplete; reconciliation is required");
             for (Record record : ledger.transfers.values()) {
+                if (record.abortedDiscards == null) record.abortedDiscards = new java.util.ArrayList<>();
                 if (record.payloadFingerprint == null && record.phase != Custody.Phase.REQUESTED
                         && record.phase != Custody.Phase.RECONCILIATION_REQUIRED)
                     throw new IOException("Custody ledger lacks an immutable inventory image reference");
                 if (record.payloadFingerprint != null && !record.payloadFingerprint.matches("[a-f0-9]{64}"))
                     throw new IOException("Custody inventory image fingerprint is invalid");
+                if (record.discard != null && (record.phase != Custody.Phase.COMPLETE || !record.closure()
+                        || !Objects.equals(record.payloadFingerprint, record.discard.payloadFingerprint())
+                        || !record.begin.playerId().equals(record.discard.observation().playerId())
+                        || !record.begin.transferId().equals(record.discard.observation().transferId())
+                        || record.sourceEpoch + 1 != record.discard.observation().ownershipEpoch()))
+                    throw new IOException("Custody discard audit contradicts its terminal transfer");
             }
             if (ledger.capabilities == null) ledger.capabilities = new LinkedHashMap<>();
             openedPayloads = new AtomicJsonStore<>(config.dataDirectory().resolve("custody-payloads"), Custody.Payload.class);
+            for (Record record : ledger.transfers.values()) {
+                if (record.discard == null) continue;
+                store.forcePublication();
+                removeDiscardedPayload(openedPayloads, record);
+            }
             if (loaded.isEmpty()) store.save(ID, ledger);
             if (!initialized) {
                 try (FileChannel channel = FileChannel.open(marker, StandardOpenOption.CREATE_NEW,
@@ -122,6 +134,24 @@ final class CustodyState implements AutoCloseable {
                     requireAdmin(principal,request);var recovery=Protocol.body(request,Custody.RecoveryCommit.class);playerId=recovery.playerId();
                     commitRecovery(next,recovery,request);
                 }
+                case "CUSTODY_DISCARD_PREPARE" -> {
+                    requireAdmin(principal, request);
+                    var discard = Protocol.body(request, Custody.DiscardRequest.class);
+                    playerId = discard.playerId();
+                    prepareDiscard(next, discard, request, lookup);
+                }
+                case "CUSTODY_DISCARD_COMMIT" -> {
+                    requireAdmin(principal, request);
+                    var discard = Protocol.body(request, Custody.RecoveryCommit.class);
+                    playerId = discard.playerId();
+                    commitDiscard(next, discard, request, lookup);
+                }
+                case "CUSTODY_DISCARD_ABORT" -> {
+                    requireAdmin(principal, request);
+                    var discard = Protocol.body(request, Custody.RecoveryCommit.class);
+                    playerId = discard.playerId();
+                    abortDiscard(next, discard, request, lookup);
+                }
                 case "CUSTODY_BEGIN" -> {
                     Custody.Begin begin = Protocol.body(request, Custody.Begin.class);
                     playerId = begin.playerId(); begin(next, principal, begin, lookup);
@@ -150,8 +180,15 @@ final class CustodyState implements AutoCloseable {
                 store.save(ID, next); ledger = next; publishChatOwners();
             }
             Custody.View view = view(ledger, playerId);
-            if(request.type().equals("CUSTODY_RECOVERY_PREPARE") || request.type().equals("CUSTODY_RECOVERY_COMMIT"))
-                return Protocol.Response.ok(view.ownershipEpoch(),inspection(ledger,playerId));
+            if (request.type().equals("CUSTODY_DISCARD_COMMIT")) {
+                Record record = ledger.transfers.get(view.transfer().transferId());
+                store.forcePublication();
+                removeDiscardedPayload(payloads, record);
+            }
+            if (request.type().equals("CUSTODY_RECOVERY_PREPARE") || request.type().equals("CUSTODY_RECOVERY_COMMIT")
+                    || request.type().equals("CUSTODY_DISCARD_PREPARE") || request.type().equals("CUSTODY_DISCARD_COMMIT")
+                    || request.type().equals("CUSTODY_DISCARD_ABORT"))
+                return Protocol.Response.ok(view.ownershipEpoch(), inspection(ledger, playerId));
             return Protocol.Response.ok(view.ownershipEpoch(), hydrate(view));
         } catch (Rejected exception) {
             return Protocol.Response.error(exception.code, exception.getMessage(), 0);
@@ -241,6 +278,7 @@ final class CustodyState implements AutoCloseable {
                 || !transfer.begin.playerId().equals(advance.playerId())) throw fail("STALE", "Transfer is not the player's current custody operation");
         boolean sourcePhase = advance.phase() == Custody.Phase.SOURCE_FROZEN || advance.phase() == Custody.Phase.ESCROWED;
         requireBackend(principal, sourcePhase ? transfer.source : transfer.destination);
+        if (transfer.discard != null) throw fail("DISCARDED", "This transfer has been discarded");
         if (transfer.phase == Custody.Phase.RECONCILIATION_REQUIRED) throw fail("RECONCILIATION_REQUIRED", "Uncertain custody requires evidence-based reconciliation");
         if (transfer.payloadFingerprint != null) loadPayload(transfer);
         String fingerprint = Protocol.fingerprint(advance);
@@ -309,6 +347,8 @@ final class CustodyState implements AutoCloseable {
         if (current.transfer() == null || !current.transfer().transferId().equals(evidence.transferId()))
             throw fail("STALE", "Recovery evidence does not identify the current transfer");
         Record transfer = next.transfers.get(evidence.transferId());
+        if (transfer.discard != null || discardPending(transfer))
+            throw fail("CONFLICT", "A discard operation already controls this transfer");
         if(transfer.phase!=Custody.Phase.RECONCILIATION_REQUIRED) {transfer.heldPhase=transfer.phase;transfer.recovery=null;}
         else if(!Objects.equals(transfer.error,evidence.reason()))transfer.recovery=null;
         transfer.phase = Custody.Phase.RECONCILIATION_REQUIRED; transfer.error = evidence.reason();
@@ -320,7 +360,7 @@ final class CustodyState implements AutoCloseable {
     }
     private Custody.RecoveryInspection inspection(Ledger state,UUID playerId)throws IOException {
         Custody.View current=view(state,playerId);Record transfer=current.transfer()==null?null:state.transfers.get(current.transfer().transferId());
-        if(transfer!=null && transfer.payloadFingerprint!=null)loadPayload(transfer);
+        if (transfer != null && transfer.discard == null && transfer.payloadFingerprint != null) loadPayload(transfer);
         return new Custody.RecoveryInspection(compact(current),transfer==null?null:transfer.heldPhase,
                 transfer==null?null:transfer.payloadFingerprint,transfer==null?null:transfer.recovery);
     }
@@ -338,6 +378,7 @@ final class CustodyState implements AutoCloseable {
     }
     private void prepareRecovery(Ledger next,Custody.RecoveryRequest request,Protocol.Request command)throws IOException {
         Record record=recoveryRecord(next,request.playerId(),request.transferId(),request.expectedOwnershipEpoch());
+        if (discardPending(record)) throw fail("CONFLICT", "A discard operation already controls this transfer");
         if(record.phase==Custody.Phase.COMPLETE)throw fail("CONFLICT","Completed transfers need no recovery");
         if(record.phase!=Custody.Phase.RECONCILIATION_REQUIRED) {
             record.heldPhase=record.phase;record.phase=Custody.Phase.RECONCILIATION_REQUIRED;record.error="Administrator requested exact-image recovery observations";
@@ -373,7 +414,8 @@ final class CustodyState implements AutoCloseable {
             if(proof.expectedFingerprint()==null || !proof.expectedFingerprint().matches("[a-f0-9]{64}")
                     || !proof.expectedFingerprint().equals(proof.observedFingerprint()) || proof.storageReceipt()==null || proof.storageReceipt().isBlank()
                     || proof.journalReceipt()==null || proof.journalReceipt().isBlank() || proof.journalStage()==null
-                    || !validRecoveryStage(record,proof) || !Objects.equals(record.payloadFingerprint,proof.payloadFingerprint()))
+                    || !(discardPending(record) ? proof.backend().equals(record.destination) && proof.journalStage().equals("DISCARD_READY")
+                    : validRecoveryStage(record, proof)) || !Objects.equals(record.payloadFingerprint,proof.payloadFingerprint()))
                 throw fail("UNPROVEN","Recovery lacks matching durable inventory evidence");
             readyCapability(next,proof.backend());
             if(record.payloadFingerprint!=null)loadPayload(record);
@@ -382,7 +424,9 @@ final class CustodyState implements AutoCloseable {
         boolean ready=plan.requiredBackends().stream().allMatch(backend->proofs.stream().anyMatch(value->value.backend().equals(backend) && value.ready()));
         record.recovery=new Custody.RecoveryPlan(plan.planId(),plan.playerId(),plan.transferId(),plan.ownershipEpoch(),plan.resumePhase(),
                 plan.requiredBackends(),proofs,ready?Custody.RecoveryStatus.READY:Custody.RecoveryStatus.WAITING,
-                ready?"Exact saved images and storage checkpoints agree; commit can resume the held phase":proof.message(),plan.createdAtMillis(),plan.requestedBy(),plan.committedBy());
+                ready ? (discardPending(record) ? "Empty Towny inventory verified; the discard can be committed"
+                        : "Exact saved images and storage checkpoints agree; commit can resume the held phase") : proof.message(),
+                plan.createdAtMillis(), plan.requestedBy(), plan.committedBy(), plan.discardReason());
     }
     private static boolean validRecoveryStage(Record record,Custody.RecoveryProof proof) {
         boolean source=proof.backend().equals(record.source);String stage=proof.journalStage();
@@ -398,7 +442,8 @@ final class CustodyState implements AutoCloseable {
     }
     private void commitRecovery(Ledger next,Custody.RecoveryCommit request,Protocol.Request command)throws IOException {
         Record record=recoveryRecord(next,request.playerId(),request.transferId(),request.expectedOwnershipEpoch());var plan=record.recovery;
-        if(plan==null || !plan.planId().equals(request.planId()))throw fail("STALE","Recovery plan identity changed");
+        if (plan == null || discardPending(record) || !plan.planId().equals(request.planId()))
+            throw fail("STALE", "Recovery plan identity changed");
         if(plan.status()==Custody.RecoveryStatus.COMMITTED)return;
         if(record.phase!=Custody.Phase.RECONCILIATION_REQUIRED || record.heldPhase!=plan.resumePhase()
                 || plan.status()!=Custody.RecoveryStatus.READY)throw fail("UNPROVEN","Recovery observations are incomplete");
@@ -415,6 +460,112 @@ final class CustodyState implements AutoCloseable {
         record.recovery=new Custody.RecoveryPlan(plan.planId(),plan.playerId(),plan.transferId(),plan.ownershipEpoch(),plan.resumePhase(),
                 plan.requiredBackends(),plan.proofs(),Custody.RecoveryStatus.COMMITTED,"Held phase resumed without changing ownership or inventory",plan.createdAtMillis(),
                 plan.requestedBy(),new Custody.RecoveryAudit(command.actor().id(),command.commandId(),System.currentTimeMillis()));
+    }
+
+    private static boolean discardPending(Record record) {
+        return record.recovery != null && record.recovery.discardReason() != null;
+    }
+
+    private void prepareDiscard(Ledger next, Custody.DiscardRequest request, Protocol.Request command,
+                                SiegeLookup lookup) throws IOException {
+        Record record = recoveryRecord(next, request.playerId(), request.transferId(), request.expectedOwnershipEpoch());
+        if (!Objects.equals(record.payloadFingerprint, request.payloadFingerprint()))
+            throw fail("CONFLICT", "Escrow fingerprint no longer matches");
+        if (record.phase != Custody.Phase.ESCROWED
+                && !(record.phase == Custody.Phase.RECONCILIATION_REQUIRED && discardPending(record)))
+            throw fail("CONFLICT", "Discard requires an unstaged closure escrow");
+        requireDiscardable(next, record, lookup);
+        if (!compatible(record.exportCapability, readyCapability(next, record.destination)))
+            throw fail("INCOMPATIBLE", "Towny is not on the exact escrow inventory version and adapters");
+        long now = System.currentTimeMillis();
+        if (discardPending(record)) {
+            if (!record.recovery.discardReason().equals(request.reason()))
+                throw fail("CONFLICT", "An existing discard plan has a different reason");
+            if (record.recovery.createdAtMillis() >= now - 120_000) return;
+        }
+        record.phase = Custody.Phase.RECONCILIATION_REQUIRED;
+        record.heldPhase = Custody.Phase.ESCROWED;
+        record.error = "Administrator requested a verified escrow discard";
+        record.recovery = new Custody.RecoveryPlan(UUID.randomUUID(), request.playerId(), request.transferId(),
+                request.expectedOwnershipEpoch(), Custody.Phase.ESCROWED, List.of(record.destination), List.of(),
+                Custody.RecoveryStatus.WAITING, "Waiting for a fresh native Towny inventory checkpoint", now,
+                new Custody.RecoveryAudit(command.actor().id(), command.commandId(), now), null, request.reason());
+    }
+
+    private void commitDiscard(Ledger next, Custody.RecoveryCommit request, Protocol.Request command,
+                               SiegeLookup lookup) throws IOException {
+        Player player = next.players.get(request.playerId());
+        Record record = next.transfers.get(request.transferId());
+        if (player == null || record == null || !request.transferId().equals(player.transferId)
+                || !request.playerId().equals(record.begin.playerId()))
+            throw fail("STALE", "Discard does not identify the player's current transfer");
+        if (record.discard != null) {
+            if (!record.discard.planId().equals(request.planId()) || request.expectedOwnershipEpoch() != record.sourceEpoch + 1
+                    || !player.owner.equals(record.destination) || player.epoch != record.destinationEpoch())
+                throw fail("STALE", "Discard replay does not match the committed operation");
+            return;
+        }
+        recoveryRecord(next, request.playerId(), request.transferId(), request.expectedOwnershipEpoch());
+        var plan = record.recovery;
+        if (!discardPending(record) || !plan.planId().equals(request.planId()) || record.heldPhase != Custody.Phase.ESCROWED
+                || record.phase != Custody.Phase.RECONCILIATION_REQUIRED || plan.status() != Custody.RecoveryStatus.READY)
+            throw fail("UNPROVEN", "The exact discard plan does not have verified Towny evidence");
+        requireDiscardable(next, record, lookup);
+        if (!compatible(record.exportCapability, readyCapability(next, record.destination)))
+            throw fail("INCOMPATIBLE", "Towny is not on the exact escrow inventory version and adapters");
+        long now = System.currentTimeMillis();
+        var proof = plan.proofs().stream().filter(candidate -> candidate.ready() && candidate.backend().equals(record.destination)
+                        && candidate.journalStage().equals("DISCARD_READY") && candidate.observedAtMillis() >= now - 120_000)
+                .findFirst().orElseThrow(() -> fail("STALE", "Discard observations expired; prepare a fresh plan"));
+        var audit = new Custody.RecoveryAudit(command.actor().id(), command.commandId(), now);
+        record.discard = new Custody.DiscardAudit(plan.planId(), record.payloadFingerprint, plan.discardReason(),
+                proof, plan.requestedBy(), audit);
+        record.phase = Custody.Phase.COMPLETE;
+        record.heldPhase = null;
+        record.error = null;
+        record.recovery = new Custody.RecoveryPlan(plan.planId(), plan.playerId(), plan.transferId(), plan.ownershipEpoch(),
+                plan.resumePhase(), plan.requiredBackends(), plan.proofs(), Custody.RecoveryStatus.COMMITTED,
+                "Escrow discarded; Towny ownership restored without delivering escrow contents", plan.createdAtMillis(),
+                plan.requestedBy(), audit, plan.discardReason());
+        player.owner = record.destination;
+        player.epoch = record.destinationEpoch();
+    }
+
+    private void abortDiscard(Ledger next, Custody.RecoveryCommit request, Protocol.Request command,
+                              SiegeLookup lookup) throws IOException {
+        Record record = recoveryRecord(next, request.playerId(), request.transferId(), request.expectedOwnershipEpoch());
+        if (record.abortedDiscards.stream().anyMatch(abort -> abort.plan().planId().equals(request.planId()))) return;
+        if (record.discard != null || !discardPending(record) || !record.recovery.planId().equals(request.planId())
+                || record.phase != Custody.Phase.RECONCILIATION_REQUIRED || record.heldPhase != Custody.Phase.ESCROWED)
+            throw fail("STALE", "Abort does not identify a pending closure discard plan");
+        requireDiscardable(next, record, lookup);
+        record.abortedDiscards.add(new Custody.DiscardAbort(record.recovery,
+                new Custody.RecoveryAudit(command.actor().id(), command.commandId(), System.currentTimeMillis())));
+        record.phase = Custody.Phase.ESCROWED;
+        record.heldPhase = null;
+        record.error = null;
+        record.recovery = null;
+    }
+
+    private void requireDiscardable(Ledger next, Record record, SiegeLookup lookup) throws IOException {
+        var source = lookup == null ? null : lookup.get(record.begin.siegeId());
+        if (source == null || source.view().lifecycle() != Protocol.Lifecycle.CLOSED
+                || source.view().cleanupStatus() != Protocol.CleanupStatus.DELETED
+                || !Objects.equals(source.view().workerId(), record.source.workerId())
+                || source.view().epoch() != record.source.assignmentEpoch())
+            throw fail("CONFLICT", "Discard requires the original closed and retired siege assignment");
+        if (record.receipts.containsKey(Custody.Phase.DESTINATION_STAGED)
+                || !verifiedClosureEscrow(next, record, Custody.Phase.ESCROWED))
+            throw fail("UNPROVEN_ESCROW", "Discard requires a verified source drain and an unstaged closure escrow");
+    }
+
+    private static void removeDiscardedPayload(AtomicJsonStore<Custody.Payload> payloadStore, Record record) throws IOException {
+        var available = payloadStore.load(record.begin.transferId());
+        if (available.isEmpty()) return;
+        var payload = available.orElseThrow();
+        if (!Protocol.fingerprint(payload).equals(record.payloadFingerprint))
+            throw new IOException("Discarded inventory record differs from its audited fingerprint");
+        payloadStore.deleteIfMatching(record.begin.transferId(), payload);
     }
 
     private Custody.Route route(Custody.View view) {
@@ -481,7 +632,7 @@ final class CustodyState implements AutoCloseable {
         Custody.Transfer transfer = view.transfer();
         if (transfer == null) return view;
         Record record = ledger.transfers.get(transfer.transferId());
-        if (record.payloadFingerprint == null) return view;
+        if (record.payloadFingerprint == null || record.discard != null) return view;
         return new Custody.View(view.playerId(), view.owner(), view.ownershipEpoch(), new Custody.Transfer(
                 transfer.transferId(), transfer.playerId(), transfer.siegeId(), transfer.reason(), transfer.deathId(),
                 transfer.source(), transfer.destination(), transfer.sourceEpoch(), transfer.destinationEpoch(),
@@ -500,7 +651,7 @@ final class CustodyState implements AutoCloseable {
         return new Custody.View(view.playerId(), view.owner(), view.ownershipEpoch(), new Custody.Transfer(
                 transfer.transferId(), transfer.playerId(), transfer.siegeId(), transfer.reason(), transfer.deathId(),
                 transfer.source(), transfer.destination(), transfer.sourceEpoch(), transfer.destinationEpoch(),
-                transfer.phase(), null, transfer.receipts(), transfer.createdAtMillis(), transfer.error()));
+                transfer.phase(), null, transfer.receipts(), transfer.createdAtMillis(), transfer.error(), transfer.discard()));
     }
     private static boolean isVisible(ControlAuth.Principal principal, Custody.View view) {
         return principal.role() == ControlAuth.Role.TOWNY || principal.role() == ControlAuth.Role.WORKER
@@ -591,6 +742,8 @@ final class CustodyState implements AutoCloseable {
         Custody.Phase phase = Custody.Phase.REQUESTED; String payloadFingerprint;
         Custody.Phase heldPhase;Custody.RecoveryPlan recovery;
         Custody.Capability exportCapability;
+        Custody.DiscardAudit discard;
+        List<Custody.DiscardAbort> abortedDiscards = new java.util.ArrayList<>();
         Map<Custody.Phase, String> receipts = new LinkedHashMap<>();
         Map<Custody.Phase, String> fingerprints = new LinkedHashMap<>();
         long createdAtMillis = System.currentTimeMillis(); String error;
@@ -601,6 +754,6 @@ final class CustodyState implements AutoCloseable {
         long destinationEpoch() { return sourceEpoch + (closure() ? 2 : 1); }
         Custody.Transfer view() { return new Custody.Transfer(begin.transferId(), begin.playerId(), begin.siegeId(),
                 begin.reason(), begin.deathId(), source, destination, sourceEpoch, destinationEpoch(), phase, null,
-                receipts, createdAtMillis, error); }
+                receipts, createdAtMillis, error, discard); }
     }
 }

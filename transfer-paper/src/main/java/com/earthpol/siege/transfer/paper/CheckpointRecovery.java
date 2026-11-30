@@ -18,6 +18,17 @@ final class CheckpointRecovery {
     }
     static Verified verify(CustodyJournal.Entry entry,Custody.View view,Custody.Backend backend,
                            Custody.Payload current,DurabilityAdapter.Recovery proof,boolean noImportStamp,boolean noDeathStamp)throws IOException {
+        if (view.transfer() != null && view.transfer().discard() != null) {
+            String receipt = EscrowDiscard.verifyTerminal(entry, view, backend);
+            if (proof != null && proof.boundary() == DurabilityAdapter.Boundary.CLEAN_SHUTDOWN)
+                return new Verified(DurabilityAdapter.Boundary.RECOVERY_OBSERVED, receipt);
+            if (proof != null && proof.boundary() == DurabilityAdapter.Boundary.RECOVERY_OBSERVED
+                    && entry.playerId().equals(proof.playerId()) && entry.transferId().equals(proof.transferId())
+                    && Objects.equals(current, entry.after())
+                    && Protocol.fingerprint(current).equals(proof.afterFingerprint()))
+                return new Verified(DurabilityAdapter.Boundary.RECOVERY_OBSERVED, receipt);
+            throw new IOException("Discarded ownership lacks current boot storage evidence");
+        }
         if(proof!=null && proof.boundary()==DurabilityAdapter.Boundary.CLEAN_SHUTDOWN
                 && proof.receipt()!=null && !proof.receipt().isBlank() && current!=null
                 && entry.playerId().equals(view.playerId()) && backend.kind()==Custody.Kind.WORKER) {
