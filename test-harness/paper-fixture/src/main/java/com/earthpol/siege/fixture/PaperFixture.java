@@ -51,7 +51,13 @@ public final class PaperFixture extends JavaPlugin implements Listener {
             String mode=configured==null?System.getenv("SIEGE_FIXTURE_MODE"):configured.get("mode").getAsString();
             canvasDevelopment="CANVAS_DEVELOPMENT_BOTS_ONLY".equals(mode);
             if(canvasDevelopment) {
-                requireCanvasProfile("26.2", "canvas-26.2-941");
+                String version=Bukkit.getMinecraftVersion();
+                String profile=switch(version) {
+                    case "26.2" -> "canvas-26.2-941";
+                    case "26.3" -> "canvas-26.3-1048";
+                    default -> throw new IllegalStateException("Development bot fixture requires an exact pinned Canvas profile");
+                };
+                requireCanvasProfile(version, profile);
                 Path secret=getDataFolder().toPath().resolve("control.token");
                 if(!Files.isRegularFile(secret,LinkOption.NOFOLLOW_LINKS)||Files.size(secret)>1024)
                     throw new IllegalStateException("Private fixture token file missing");
